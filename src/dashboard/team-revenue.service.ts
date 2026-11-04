@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { leadScopeWhere } from '../leads/lead-scope';
 import { callScopeWhere } from '../calls/call-scope';
 import { DashboardPeriod, periodFilter } from './dashboard-agents';
+import { todaysLeadsWhere } from './dashboard-kpis';
 
 const ZERO = new Prisma.Decimal(0);
 
@@ -71,7 +72,10 @@ export function targetMembersWhere(user: CurrentUser): Prisma.UserWhereInput {
   }
 }
 
-/** Leads **assigned** in the period — the same rule the Todays Leads counter uses. */
+/**
+ * Assignments made in the period, one row per agent per lead — what the Leaderboard counts per
+ * agent. The board's Total Leads counts the leads themselves (`todaysLeadsWhere`).
+ */
 export function assignedInPeriodWhere(
   user: CurrentUser,
   period: DashboardPeriod,
@@ -95,9 +99,8 @@ export class TeamRevenueService {
     const startedAt = periodFilter(period);
 
     const [totalLeads, totalCalls, conversion, targets] = await Promise.all([
-      this.prisma.leadAssignment.count({
-        where: assignedInPeriodWhere(user, period),
-      }),
+      // Leads, not assignment rows: a lead shared by two agents is one lead.
+      this.prisma.lead.count({ where: todaysLeadsWhere(user, period) }),
       this.prisma.call.count({
         where: {
           ...callScopeWhere(user),

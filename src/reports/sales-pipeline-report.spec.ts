@@ -111,10 +111,27 @@ describe('buildSalesPipelineReport — this month', () => {
   });
 
   it('measures coverage as open value over the target', () => {
-    // 3,000.05 ÷ 1,000 = 3.00005 → 3.0001, on track.
+    // 3,000.05 ÷ 1,000 = 3.00005 → 3.00, on track.
     expect(
       report({ revenue: { achieved: dec('0'), target: dec('1000') } }).coverage,
-    ).toEqual({ ratio: 3.0001, status: 'on-track' });
+    ).toEqual({ ratio: 3, status: 'on-track' });
+  });
+
+  it('decides the zone on the ratio the page prints', () => {
+    // 14,996 ÷ 10,000 = 1.4996: shown as 1.50×, so Risk — never "1.50× Critical".
+    expect(pipelineCoverage(dec('14996'), dec('10000'))).toEqual({
+      ratio: 1.5,
+      status: 'risk',
+    });
+  });
+
+  it('keeps WON and LOST out of the open pipeline when the wizard never flagged them', () => {
+    // The seeded Lead Pipeline: no stage is flagged closed.
+    const result = report({
+      stages: [stage('New'), stage('WON'), stage('LOST')],
+    });
+    expect(result.stages.map((row) => row.stage.name)).toEqual(['New']);
+    expect(result.totals).toMatchObject({ leads: 10, totalValue: '1000.00' });
   });
 });
 

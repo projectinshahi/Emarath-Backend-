@@ -95,7 +95,11 @@ export class DashboardKpisService {
       case 'todaysFollowUps':
         return ok(await activities(todaysFollowUpsWhere(user, period)));
       case 'todaysLeads':
-        return ok(await leads(todaysLeadsWhere(user, period)));
+        return ok(
+          await this.prisma.lead.count({
+            where: todaysLeadsWhere(user, period, agents),
+          }),
+        );
       case 'hotLeads':
         return ok(await leads(hotLeadsWhere(user, period)));
       case 'wonLeads':

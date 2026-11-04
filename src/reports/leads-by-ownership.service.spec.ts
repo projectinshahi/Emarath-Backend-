@@ -89,6 +89,9 @@ interface Options {
   agentGoal?: Prisma.Decimal | null;
   agentMetrics?: Counts;
   role?: UserRole;
+  team?: string | null;
+  /** Who the caller's target set (`targetMembersWhere`) admits, as the visibility query returns. */
+  visible?: string[];
   /**
    * What each team's own leads hold, keyed by team (`'null'` for no team): the service reads a
    * team as the leads with an assignee on it, never as the sum of its owners' rows.
@@ -103,13 +106,19 @@ interface TeamLeads {
   won: Prisma.Decimal;
 }
 
-/** The team a stubbed `where` narrows to through `teamLeadsWhere`, or undefined for none. */
+/**
+ * The team a stubbed `where` narrows to through `teamLeadsWhere`, or undefined for none. The
+ * subtotal's team filter is ANDed last, after the caller's scope — which for a manager carries a
+ * team filter of its own — so the last match is the subtotal's.
+ */
 function teamOf(where: unknown): string | undefined {
-  const match =
-    /"assignments":\{"some":\{"user":\{"team":("[^"]*"|null)\}\}\}/.exec(
-      JSON.stringify(where),
-    );
-  return match ? String(JSON.parse(match[1])) : undefined;
+  const matches = [
+    ...JSON.stringify(where).matchAll(
+      /"assignments":\{"some":\{"user":\{"team":("[^"]*"|null)\}\}\}/g,
+    ),
+  ];
+  const last = matches.at(-1);
+  return last ? String(JSON.parse(last[1])) : undefined;
 }
 
 function makeService(options: Options = {}) {
@@ -140,8 +149,10 @@ function makeService(options: Options = {}) {
     agentGoal = null,
     agentMetrics = counts({ convertedCount: 3 }),
     role = UserRole.SUPERADMIN,
+    team = null,
     teamLeads = {},
   } = options;
+  const visible = options.visible ?? names.map((name) => name.id);
 
   const groupBy = jest.fn((args: { where: { lead: unknown } }) => {
     const { metric } = readWhere(args.where.lead);
@@ -187,7 +198,23 @@ function makeService(options: Options = {}) {
   });
 
   const findMany = jest.fn().mockResolvedValue([]);
-  const userGroupBy = jest.fn().mockResolvedValue(teamGoals);
+  // Σ goals only for the teams asked about, as the grouped query would answer.
+  const userGroupBy = jest.fn((args: { where: { team: { in: string[] } } }) =>
+    Promise.resolve(
+      teamGoals.filter((goal) => args.where.team.in.includes(goal.team)),
+    ),
+  );
+  // The owners query filters by id; the goal-visibility query ANDs the caller's target set onto
+  // it and answers with the owners it admits.
+  const userFindMany = jest.fn((args: { where: { AND?: unknown } }) =>
+    Promise.resolve(
+      args.where.AND
+        ? names
+            .filter((name) => visible.includes(name.id))
+            .map(({ id }) => ({ id }))
+        : names,
+    ),
+  );
   const prisma = {
     lead: { count, aggregate, findMany },
     leadAssignment: {
@@ -195,7 +222,7 @@ function makeService(options: Options = {}) {
       findMany: jest.fn().mockResolvedValue(values),
     },
     user: {
-      findMany: jest.fn().mockResolvedValue(names),
+      findMany: userFindMany,
       findUnique: jest.fn().mockResolvedValue({
         id: AGENT_ID,
         name: 'Agent Zero',
@@ -208,7 +235,7 @@ function makeService(options: Options = {}) {
   } as unknown as PrismaService;
 
   const currentUser = {
-    resolve: jest.fn().mockResolvedValue({ id: AGENT_ID, role }),
+    resolve: jest.fn().mockResolvedValue({ id: AGENT_ID, role, team }),
   } as unknown as CurrentUserService;
 
   return {
@@ -218,6 +245,7 @@ function makeService(options: Options = {}) {
     aggregate,
     findMany,
     userGroupBy,
+    userFindMany,
   };
 }
 
@@ -636,4 +664,125 @@ describe('LeadsByOwnershipReportService.summary — orders, targets and teams', 
       ).toBe(true);
     }
   });
+});
+
+/*
+  B1-3a (DDRA-03 / ROUTES-B-02): a lead in a manager's team can be co-assigned to someone on
+  another team, which puts that person — and their team's subtotal — into the manager's summary.
+  The counts are the manager's own scope; the target percentages would reveal that person's and
+  that team's goals. They are shown only inside the manager's own target set (`targetMembersWhere`).
+*/
+describe('LeadsByOwnershipReportService.summary — goal-derived figures by role', () => {
+  const names = [
+    { id: A, name: 'Ansar', team: 'Alpha', monthlyGoalAmount: dec('3000') },
+    { id: B, name: 'Beth', team: 'Beta', monthlyGoalAmount: dec('4000') },
+  ];
+  const values = [
+    { userId: A, lead: { actualAmount: dec('1500.50'), status: 'WON' } },
+    { userId: A, lead: { actualAmount: dec('700'), status: 'New' } },
+    { userId: B, lead: { actualAmount: dec('2000'), status: 'WON' } },
+  ];
+  const teamGoals = [
+    { team: 'Alpha', _sum: { monthlyGoalAmount: dec('6000') } },
+    { team: 'Beta', _sum: { monthlyGoalAmount: dec('8000') } },
+  ];
+  const teamLeads = {
+    Alpha: {
+      count: 6,
+      metrics: counts({ convertedCount: 2 }),
+      value: dec('2200.50'),
+      won: dec('1500.50'),
+    },
+    Beta: {
+      count: 5,
+      metrics: counts({ convertedCount: 1 }),
+      value: dec('2000'),
+      won: dec('2000'),
+    },
+  };
+  const visibilityWhere = (mock: jest.Mock): unknown =>
+    (mock.mock.calls as [{ where: { AND?: unknown } }][]).find(
+      ([args]) => args.where.AND !== undefined,
+    )?.[0].where;
+
+  it('shows a sales manager another team’s co-assignee and subtotal with their counts, but no target', async () => {
+    const { service, userGroupBy, userFindMany } = makeService({
+      role: UserRole.SALES_MANAGER,
+      team: 'Alpha',
+      names,
+      values,
+      teamGoals,
+      teamLeads,
+      visible: [A],
+    });
+
+    const { rows, teams } = await service.summary(query());
+
+    expect(rows[0]).toMatchObject({
+      ownerName: 'Ansar',
+      targetAchievement: 50.02,
+    });
+    expect(rows[1]).toMatchObject({
+      ownerName: 'Beth',
+      count: 5,
+      leadValue: '2000',
+      targetAchievement: null,
+    });
+    expect(teams).toEqual([
+      expect.objectContaining({
+        team: 'Alpha',
+        count: 6,
+        targetAchievement: 25.01,
+      }),
+      expect.objectContaining({
+        team: 'Beta',
+        count: 5,
+        targetAchievement: null,
+      }),
+    ]);
+    // Only the manager's own team's goals are read at all.
+    expect(userGroupBy).toHaveBeenCalledWith({
+      by: ['team'],
+      where: { team: { in: ['Alpha'] }, deletedAt: null, isActive: true },
+      _sum: { monthlyGoalAmount: true },
+    });
+    expect(visibilityWhere(userFindMany)).toEqual({
+      AND: [
+        { deletedAt: null, isActive: true, team: 'Alpha' },
+        { id: { in: [A, B] } },
+      ],
+    });
+  });
+
+  it.each([UserRole.CUSTOMER_SERVICE_AGENT, UserRole.MARKETING_ANALYST])(
+    'leaves %s unchanged — every target, no visibility query (ADR-0030 §2.2 pending)',
+    async (role) => {
+      const { service, userGroupBy, userFindMany } = makeService({
+        role,
+        names,
+        values,
+        teamGoals,
+        teamLeads,
+        visible: [],
+      });
+
+      const { rows, teams } = await service.summary(query());
+
+      expect(rows[1]).toMatchObject({
+        ownerName: 'Beth',
+        targetAchievement: 50,
+      });
+      expect(teams[1]).toMatchObject({ team: 'Beta', targetAchievement: 25 });
+      expect(userGroupBy).toHaveBeenCalledWith({
+        by: ['team'],
+        where: {
+          team: { in: ['Alpha', 'Beta'] },
+          deletedAt: null,
+          isActive: true,
+        },
+        _sum: { monthlyGoalAmount: true },
+      });
+      expect(visibilityWhere(userFindMany)).toBeUndefined();
+    },
+  );
 });

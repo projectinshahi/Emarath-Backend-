@@ -138,10 +138,15 @@ export function todaysFollowUpsWhere(
  * that merely shares a name. Reusing it here would report the wrong number.
  *
  * Role scope comes from `leadScopeWhere`, so an agent counts only their own leads.
+ *
+ * The Sales Agent selection belongs to the same assignment as the period: "assigned to
+ * these agents in the period". ANDed as a second `some`, a lead assigned to one of them
+ * last year and to someone else this month would count as theirs.
  */
 export function todaysLeadsWhere(
   user: CurrentUser,
-  period: KpiPeriod,
+  period: DashboardPeriod,
+  agents?: string[],
 ): Prisma.LeadWhereInput {
   const createdAt: Prisma.DateTimeFilter = {};
   if (period.from) createdAt.gte = new Date(period.from);
@@ -152,7 +157,10 @@ export function todaysLeadsWhere(
       leadScopeWhere(user),
       {
         assignments: {
-          some: period.from || period.to ? { createdAt } : {},
+          some: {
+            ...(period.from || period.to ? { createdAt } : {}),
+            ...(agents?.length ? { userId: { in: agents } } : {}),
+          },
         },
       },
     ],

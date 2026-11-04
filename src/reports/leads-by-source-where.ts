@@ -1,6 +1,7 @@
 import { Prisma } from '../generated/prisma/client';
 import { CurrentUser } from '../auth/current-user';
 import { buildLeadWhere } from '../leads/lead-where';
+import { NO_SOURCE_LABEL } from './dto/leads-by-source-response.dto';
 import { teamWhere } from './leads-by-status-where';
 
 /** The filters the Leads By Source report (RPT-02.4) accepts, already parsed. */
@@ -41,16 +42,26 @@ export function buildLeadsBySourceWhere(
   filters: LeadsBySourceFilters,
 ): Prisma.LeadWhereInput {
   const byStatusChange = filters.dateField === 'statusChanged';
+  // The summary folds a missing or empty source into "No Source", and its legend sends that
+  // label back as a filter value: here it means those leads, not a source literally so named.
+  const sources = filters.source ?? [];
+  const named = sources.filter((source) => source !== NO_SOURCE_LABEL);
+  const noSource = named.length < sources.length;
   const conditions: Prisma.LeadWhereInput[] = [
     buildLeadWhere(user, {
       createdFrom: byStatusChange ? undefined : filters.from,
       createdTo: byStatusChange ? undefined : filters.to,
-      source: filters.source,
+      source: noSource ? undefined : filters.source,
       assignedAgent: filters.agent,
       pipeline: filters.pipeline,
       conditions: filters.conditions,
     }),
   ];
+  if (noSource) {
+    conditions.push({
+      OR: [{ source: { in: named } }, { source: null }, { source: '' }],
+    });
+  }
   if (filters.team?.length) conditions.push(teamWhere(filters.team));
   // "Status Changed Date": the same half-open [from, to) window, on the column the
   // `leads_status_changed_at` trigger keeps current.

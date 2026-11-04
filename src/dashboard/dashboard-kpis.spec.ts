@@ -152,6 +152,20 @@ describe('DASH-02.1 counter definitions', () => {
       });
     });
 
+    it('puts the Sales Agent on the same assignment as the period', () => {
+      // Two separate `some`s would count a lead assigned to the agent last year and to
+      // someone else this month as "assigned to the agent this month".
+      const parts = flatten(todaysLeadsWhere(ADMIN, period(), ['agent-2']));
+      expect(parts).toContainEqual({
+        assignments: {
+          some: {
+            createdAt: { gte: new Date(FROM), lt: new Date(TO) },
+            userId: { in: ['agent-2'] },
+          },
+        },
+      });
+    });
+
     it('is NOT the RPT-02.2 "recently contacted" metric — no call predicate', () => {
       expect(json(todaysLeadsWhere(ADMIN, period()))).not.toContain('calls');
     });

@@ -17,7 +17,8 @@ interface Options {
   converted?: Prisma.Decimal | null;
   /** Σ monthlyGoalAmount over the active members. */
   target?: Prisma.Decimal | null;
-  assignments?: number;
+  /** Distinct leads assigned in the period, as `lead.count` returns it. */
+  leads?: number;
   calls?: number;
   role?: UserRole;
   team?: string | null;
@@ -27,13 +28,13 @@ function makeService(options: Options = {}) {
   const {
     converted = dec('3120.50'),
     target = dec('260'),
-    assignments = 20,
+    leads = 20,
     calls = 37,
     role = UserRole.SUPERADMIN,
     team = null,
   } = options;
 
-  const assignmentCount = jest.fn().mockResolvedValue(assignments);
+  const leadCount = jest.fn().mockResolvedValue(leads);
   const callCount = jest.fn().mockResolvedValue(calls);
   const leadAggregate = jest
     .fn()
@@ -43,9 +44,8 @@ function makeService(options: Options = {}) {
     .mockResolvedValue({ _sum: { monthlyGoalAmount: target } });
 
   const prisma = {
-    leadAssignment: { count: assignmentCount },
     call: { count: callCount },
-    lead: { aggregate: leadAggregate },
+    lead: { aggregate: leadAggregate, count: leadCount },
     user: { aggregate: userAggregate },
   } as unknown as PrismaService;
 
@@ -55,7 +55,7 @@ function makeService(options: Options = {}) {
 
   return {
     service: new TeamRevenueService(prisma, currentUser),
-    assignmentCount,
+    leadCount,
     callCount,
     leadAggregate,
     userAggregate,
@@ -104,13 +104,12 @@ describe('TeamRevenueService.getTeamRevenue — the converted set', () => {
   });
 
   it('drops every date predicate when the period is All', async () => {
-    const { service, leadAggregate, assignmentCount, callCount } =
-      makeService();
+    const { service, leadAggregate, leadCount, callCount } = makeService();
 
     await service.getTeamRevenue({});
 
     expect(whereOf(leadAggregate).statusChangedAt).toBeUndefined();
-    expect(whereOf(assignmentCount).createdAt).toBeUndefined();
+    expect(JSON.stringify(whereOf(leadCount))).not.toContain('createdAt');
     expect(whereOf(callCount).startedAt).toBeUndefined();
   });
 
@@ -139,21 +138,40 @@ describe('TeamRevenueService.getTeamRevenue — the converted set', () => {
 
 describe('TeamRevenueService.getTeamRevenue — the figures', () => {
   it('counts leads by the assignment’s own date, and calls by startedAt', async () => {
-    const { service, assignmentCount, callCount } = makeService();
+    const { service, leadCount, callCount } = makeService();
 
     const result = await service.getTeamRevenue(PERIOD);
 
     expect(result.totalLeads).toBe(20);
     expect(result.totalCalls).toBe(37);
     // "Assigned in the period" — the assignment row's createdAt, not the lead's.
-    expect(whereOf(assignmentCount).createdAt).toEqual({
-      gte: new Date(PERIOD.from as string),
-      lt: new Date(PERIOD.to as string),
+    expect(whereOf(leadCount).AND).toContainEqual({
+      assignments: {
+        some: {
+          createdAt: {
+            gte: new Date(PERIOD.from as string),
+            lt: new Date(PERIOD.to as string),
+          },
+        },
+      },
     });
     expect(whereOf(callCount).startedAt).toEqual({
       gte: new Date(PERIOD.from as string),
       lt: new Date(PERIOD.to as string),
     });
+  });
+
+  it('counts a lead shared by two agents once — leads, never assignment rows', async () => {
+    const { service, leadCount } = makeService();
+
+    await service.getTeamRevenue(PERIOD);
+
+    // One `lead.count` (distinct leads) under the caller's lead scope; a count over
+    // `lead_assignments` would add a co-assigned lead once per assignee.
+    expect(leadCount).toHaveBeenCalledTimes(1);
+    expect(whereOf(leadCount).AND).toContainEqual(
+      expect.objectContaining({ deletedAt: null }),
+    );
   });
 
   it('returns the conversion as a decimal string, and zero when nothing converted', async () => {
@@ -240,7 +258,7 @@ describe('TeamRevenueService.getTeamRevenue — the figures', () => {
 
   it('reports an all-zero board rather than failing when nothing matches', async () => {
     const { service } = makeService({
-      assignments: 0,
+      leads: 0,
       calls: 0,
       converted: null,
       target: null,

@@ -2,6 +2,7 @@ import { Prisma } from '../generated/prisma/client';
 import type { StageProgression } from './sales-funnel-progression';
 import {
   IN_SALES_PIPELINE,
+  isClosedStage,
   sum,
   toRow,
   type FunnelStage,
@@ -29,9 +30,11 @@ export function pipelineCoverage(
   target: Prisma.Decimal | null,
 ): { ratio: number | null; status: CoverageStatus | null } {
   if (target === null || target.lte(0)) return { ratio: null, status: null };
+  // To the two places the page and the PDF print, so the zone is decided on the figure shown:
+  // at four, 1.4996 printed "1.50×" beside a Critical (<1.5×) badge.
   const ratio = openValue
     .div(target)
-    .toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP)
+    .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
     .toNumber();
   return { ratio, status: coverageStatus(ratio) };
 }
@@ -60,7 +63,9 @@ export function buildSalesPipelineReport(
   input: SalesPipelineInput,
 ): SalesPipelineResponse {
   const stages = input.stages
-    .filter((stage) => stage.inclusion === IN_SALES_PIPELINE && !stage.isClosed)
+    .filter(
+      (stage) => stage.inclusion === IN_SALES_PIPELINE && !isClosedStage(stage),
+    )
     .map((stage) => toRow(stage, input.current.get(stage.name)));
   const totalValue = sum(stages.map((row) => row.totalValue));
   const { achieved, target } = input.revenue;

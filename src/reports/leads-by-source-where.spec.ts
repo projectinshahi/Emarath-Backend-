@@ -1,5 +1,6 @@
 import { UserRole } from '../generated/prisma/client';
 import { CurrentUser } from '../auth/current-user';
+import { NO_SOURCE_LABEL } from './dto/leads-by-source-response.dto';
 import { buildLeadsBySourceWhere } from './leads-by-source-where';
 
 const admin: CurrentUser = { id: 'admin-1', role: UserRole.SUPERADMIN };
@@ -44,6 +45,17 @@ describe('buildLeadsBySourceWhere', () => {
     expect(json).toContain('11111111-1111-4111-8111-111111111111');
     expect(json).toContain('Broadcast');
     expect(json).toContain('LOGISTICS');
+  });
+
+  it('reads the "No Source" label as the leads the summary folded into it', () => {
+    // The legend's drill-down sends the bucket's label back; a literal match found nothing.
+    const where = buildLeadsBySourceWhere(admin, {
+      source: [NO_SOURCE_LABEL, 'Broadcast'],
+    });
+    expect(where.AND).toContainEqual({
+      OR: [{ source: { in: ['Broadcast'] } }, { source: null }, { source: '' }],
+    });
+    expect(JSON.stringify(where)).not.toContain(NO_SOURCE_LABEL);
   });
 
   it('applies the window to statusChangedAt when dateField is statusChanged', () => {

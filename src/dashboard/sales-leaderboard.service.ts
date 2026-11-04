@@ -9,6 +9,7 @@ import {
   convertedInPeriodWhere,
 } from './team-revenue.service';
 import { DashboardPeriod, avatarUrlsByUser } from './dashboard-agents';
+import { goalVisibleUserIds } from './goal-visibility';
 
 const ZERO = new Prisma.Decimal(0);
 
@@ -28,7 +29,10 @@ export interface SalesLeaderboardEntry {
   convertedAmount: string;
   /** Null when no leads were assigned in the period — a 0/0 rate, not a 0 % one. */
   conversionRate: number | null;
-  /** Null when the member has no monthly goal set in Target Settings. */
+  /**
+   * Null when the member has no monthly goal set in Target Settings, or when the caller may not
+   * see figures derived from that goal (`goalVisibleUserIds`).
+   */
   pctRevenueTargetAchieved: number | null;
 }
 
@@ -126,12 +130,13 @@ export class SalesLeaderboardService {
     ];
     if (agentIds.length === 0) return [];
 
-    const [members, avatars] = await Promise.all([
+    const [members, avatars, goalVisible] = await Promise.all([
       this.prisma.user.findMany({
         where: { id: { in: agentIds } },
         select: { id: true, name: true, monthlyGoalAmount: true },
       }),
       avatarUrlsByUser(this.prisma, this.storage, agentIds),
+      goalVisibleUserIds(this.prisma, user, agentIds),
     ]);
     const memberById = new Map(members.map((member) => [member.id, member]));
 
@@ -141,7 +146,11 @@ export class SalesLeaderboardService {
         const leads = assignedByUser.get(agentId) ?? 0;
         const convertedCount = convertedByUser.get(agentId) ?? 0;
         const value = valueByUser.get(agentId) ?? ZERO;
-        const goal = member?.monthlyGoalAmount ?? null;
+        // A co-assignee outside the caller's target set keeps the card, not the goal ratio.
+        const goal =
+          goalVisible === null || goalVisible.has(agentId)
+            ? (member?.monthlyGoalAmount ?? null)
+            : null;
 
         return {
           agentId,

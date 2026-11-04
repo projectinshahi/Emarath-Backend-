@@ -29,6 +29,7 @@ function makeService() {
   const stageUpdateMany = jest.fn();
   const stageDeleteMany = jest.fn();
   const stageFindMany = jest.fn().mockResolvedValue([]);
+  const importJobUpdateMany = jest.fn();
   const userFindMany = jest.fn().mockResolvedValue([]);
   const userFindFirst = jest.fn().mockResolvedValue({ id: 'u1' });
   const userUpdate = jest.fn();
@@ -63,6 +64,7 @@ function makeService() {
       createMany: stageCreateMany,
       findMany: stageFindMany,
     },
+    importJob: { updateMany: importJobUpdateMany },
     user: {
       findMany: userFindMany,
       findFirst: userFindFirst,
@@ -95,6 +97,7 @@ function makeService() {
     stageDeleteMany,
     stageCreateMany,
     stageFindMany,
+    importJobUpdateMany,
     userFindMany,
     userFindFirst,
     auditCreateMany,
@@ -207,7 +210,7 @@ describe('PipelinesService.create', () => {
 });
 
 describe('PipelinesService.update', () => {
-  it('cascades a rename to leads, stages and member grants in one transaction', async () => {
+  it('cascades a rename to leads, stages, import jobs and member grants in one transaction', async () => {
     const {
       service,
       findUnique,
@@ -216,6 +219,7 @@ describe('PipelinesService.update', () => {
       $transaction,
       leadUpdateMany,
       stageUpdateMany,
+      importJobUpdateMany,
     } = makeService();
     findUnique.mockResolvedValue(
       row({ id: 'p1', name: 'LOGISTICS', shortCode: null, isDefault: false }),
@@ -236,10 +240,29 @@ describe('PipelinesService.update', () => {
       where: { pipeline: 'LOGISTICS' },
       data: { pipeline: 'Logistics UAE' },
     });
+    // LEADS-07: an import job left on the old name would escape the closed-pipeline scope.
+    expect(importJobUpdateMany).toHaveBeenCalledWith({
+      where: { pipeline: 'LOGISTICS' },
+      data: { pipeline: 'Logistics UAE' },
+    });
     // The member's other grant must survive the rewrite, and the rename is recorded
-    // once, on the pipeline, in the same batch (ADR-0083).
+    // once, on the pipeline, in the same batch (ADR-0083): pipeline, leads, stages,
+    // import jobs, one member, the audit write.
     const [batch] = $transaction.mock.calls[0] as [unknown[]];
-    expect(batch).toHaveLength(5);
+    expect(batch).toHaveLength(6);
+  });
+
+  it('leaves import jobs alone when an update does not rename the pipeline', async () => {
+    const { service, findUnique, findMany, importJobUpdateMany } =
+      makeService();
+    findUnique.mockResolvedValue(
+      row({ id: 'p1', name: 'LOGISTICS', shortCode: null, isDefault: false }),
+    );
+    findMany.mockResolvedValue([row({ id: 'p1', name: 'LOGISTICS' })]);
+
+    await service.update('p1', { shortCode: 'LOG' });
+
+    expect(importJobUpdateMany).not.toHaveBeenCalled();
   });
 
   it('records the rename once, on the pipeline, in the rename’s transaction (ADR-0083)', async () => {

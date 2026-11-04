@@ -287,6 +287,12 @@ export class PipelinesService {
           where: { pipeline: pipeline.name },
           data: { pipeline: newName },
         }),
+        // Import jobs are scoped by pipeline name (`importJobScopeWhere`): one left on the old
+        // name would fall out of a closed pipeline's deny-list and its error rows would show.
+        this.prisma.importJob.updateMany({
+          where: { pipeline: pipeline.name },
+          data: { pipeline: newName },
+        }),
         ...holders.map((holder) =>
           this.prisma.user.update({
             where: { id: holder.id },

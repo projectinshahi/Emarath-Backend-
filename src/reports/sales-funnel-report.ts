@@ -1,4 +1,6 @@
 import { Prisma } from '../generated/prisma/client';
+import { LOST_STATUS } from '../leads/lead-status.constants';
+import { CONVERTED_STATUS } from './converted-leads-where';
 import type { StageProgression } from './sales-funnel-progression';
 import type {
   SalesFunnelResponse,
@@ -8,6 +10,28 @@ import type {
 
 /** The stage setting that puts a stage on the sales funnel (the Sales Pipeline wizard). */
 export const IN_SALES_PIPELINE = 'INCLUDE_IN_SALES_PIPELINE';
+
+type StageFlags = Pick<FunnelStage, 'name' | 'isClosed' | 'outcome'>;
+
+/**
+ * A stage's closed outcome. The Sales Pipeline wizard records one, but WON and LOST are the
+ * product's own converted and lost statuses whether or not a stage was ever flagged — every other
+ * report counts status WON as converted (RPT-02.6) and LOST as lost — and the seeded Lead Pipeline
+ * flags neither. Read from the flags alone, the funnel showed 0 % conversion and listed WON and
+ * LOST as open stages, their amounts in the pipeline's value.
+ */
+export function closedOutcome(stage: StageFlags): 'WON' | 'LOST' | null {
+  if (stage.name === CONVERTED_STATUS) return 'WON';
+  if (stage.name === LOST_STATUS) return 'LOST';
+  return stage.isClosed && (stage.outcome === 'WON' || stage.outcome === 'LOST')
+    ? stage.outcome
+    : null;
+}
+
+/** Closed in the wizard, or one of the product's WON and LOST statuses. */
+export function isClosedStage(stage: StageFlags): boolean {
+  return stage.isClosed || closedOutcome(stage) !== null;
+}
 
 /** The catalogue fields the report reads, in the pipeline's stage order. */
 export interface FunnelStage {
@@ -55,8 +79,7 @@ export function buildSalesFunnelReport(
   const onFunnel = input.stages.filter(
     (stage) => stage.inclusion === IN_SALES_PIPELINE,
   );
-  const isLost = (stage: FunnelStage) =>
-    stage.isClosed && stage.outcome === 'LOST';
+  const isLost = (stage: FunnelStage) => closedOutcome(stage) === 'LOST';
   const rows = onFunnel.map((stage) => toRow(stage, counts.get(stage.name)));
 
   const table = rows.filter(
@@ -69,7 +92,7 @@ export function buildSalesFunnelReport(
   );
 
   const won = input.stages
-    .filter((stage) => stage.isClosed && stage.outcome === 'WON')
+    .filter((stage) => closedOutcome(stage) === 'WON')
     .reduce((sum, stage) => sum + (input.current.get(stage.name) ?? 0), 0);
 
   return {
@@ -101,8 +124,8 @@ export function toRow(
       name: stage.name,
       color: stage.color,
       probability: stage.probability,
-      isClosed: stage.isClosed,
-      outcome: stage.outcome,
+      isClosed: isClosedStage(stage),
+      outcome: closedOutcome(stage),
     },
     count: progression?.count ?? 0,
     totalValue: value.toFixed(2),

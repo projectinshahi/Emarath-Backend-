@@ -16,6 +16,7 @@ import { CONVERTED_STATUS } from './converted-leads-where';
 import { LOST_STATUS } from './lost-leads-where';
 import { buildLeadsByOwnershipWhere } from './leads-by-ownership-where';
 import { achievementPercent, teamLeadsWhere } from './team-lead-where';
+import { goalVisibleUserIds } from '../dashboard/goal-visibility';
 import { LeadsByOwnershipQueryDto } from './dto/leads-by-ownership-query.dto';
 import {
   LEADS_BY_OWNERSHIP_SELECT,
@@ -264,10 +265,14 @@ export class LeadsByOwnershipReportService {
         _sum: { actualAmount: true },
       }),
     ]);
-    const owners = await this.prisma.user.findMany({
-      where: { id: { in: grouped.map((group) => group.userId) } },
-      select: { id: true, name: true, team: true, monthlyGoalAmount: true },
-    });
+    const ownerIds = grouped.map((group) => group.userId);
+    const [owners, goalVisible] = await Promise.all([
+      this.prisma.user.findMany({
+        where: { id: { in: ownerIds } },
+        select: { id: true, name: true, team: true, monthlyGoalAmount: true },
+      }),
+      goalVisibleUserIds(this.prisma, user, ownerIds),
+    ]);
     const ownerById = new Map(owners.map((owner) => [owner.id, owner]));
     // Each owner's lead value, and the part of it their WON leads hold (the target's numerator).
     const valueByUser = new Map<string, Prisma.Decimal>();
@@ -297,16 +302,26 @@ export class LeadsByOwnershipReportService {
             METRIC_KEYS.map((key) => [key, byUser[key].get(group.userId) ?? 0]),
           ) as Record<MetricKey, number>,
           valueByUser.get(group.userId) ?? ZERO,
-          achievementPercent(
-            wonByUser.get(group.userId) ?? ZERO,
-            ownerById.get(group.userId)?.monthlyGoalAmount,
-          ),
+          // A co-assignee outside the caller's target set keeps the row, not the goal ratio.
+          goalVisible === null || goalVisible.has(group.userId)
+            ? achievementPercent(
+                wonByUser.get(group.userId) ?? ZERO,
+                ownerById.get(group.userId)?.monthlyGoalAmount,
+              )
+            : null,
         ),
       )
       .sort(
         (a, b) => b.count - a.count || a.ownerName.localeCompare(b.ownerName),
       );
-    const teams = await this.teamSubtotals(and, rows, ownerById);
+    // A manager's target is their own team's (`targetMembersWhere`), so another team's target
+    // is not theirs to see; every other role keeps every team's.
+    const teams = await this.teamSubtotals(
+      and,
+      rows,
+      ownerById,
+      (team) => user.role !== UserRole.SALES_MANAGER || team === user.team,
+    );
     if (unassigned > 0) {
       rows.push(
         toOwnerRow(
@@ -325,13 +340,15 @@ export class LeadsByOwnershipReportService {
    * A team's figures are read over its own leads (`teamLeadsWhere`) rather than added up from its
    * owners' rows, so a lead co-assigned to two members of one team counts once for that team; a
    * lead shared across two teams counts once in each. A named team's target is the sum of its
-   * active members' monthly goals.
+   * active members' monthly goals, read only for the teams `goalTeam` admits (the others keep their
+   * figures with no target).
    * ponytail: a few counts per team shown; one grouped raw query if teams ever number in dozens.
    */
   private async teamSubtotals(
     and: (extra: Prisma.LeadWhereInput) => Prisma.LeadWhereInput,
     rows: OwnerCountRow[],
     ownerById: Map<string, { team: string | null }>,
+    goalTeam: (team: string) => boolean,
   ): Promise<TeamSubtotalRow[]> {
     const owners = new Map<string | null, number>();
     for (const row of rows) {
@@ -343,7 +360,7 @@ export class LeadsByOwnershipReportService {
       (team): team is string => team !== null,
     );
     const [goalByTeam, figures] = await Promise.all([
-      this.goalsByTeam(named),
+      this.goalsByTeam(named.filter(goalTeam)),
       Promise.all(
         [...owners].map(([team, count]) =>
           this.teamFigures(and(teamLeadsWhere(team)), team, count),

@@ -176,3 +176,63 @@ describe('buildSalesFunnelReport — conversion', () => {
     expect(report({ overall: 0 }).conversionRate).toBeNull();
   });
 });
+
+/*
+  The seeded Lead Pipeline flags no stage closed: WON and LOST are plain stages there until an
+  admin runs the wizard. They are still the product's converted and lost statuses.
+*/
+describe('buildSalesFunnelReport — WON and LOST the wizard never flagged', () => {
+  const SEEDED = [
+    stage('New'),
+    stage('Warm', { probability: 50 }),
+    stage('WON'),
+    stage('LOST'),
+  ];
+  const NOW = counts({
+    New: [10, '100'],
+    Warm: [5, '50'],
+    WON: [4, '4000'],
+    LOST: [6, '60'],
+  });
+  const seeded = (overrides: Partial<SalesFunnelInput> = {}) =>
+    report({
+      view: 'live',
+      stages: SEEDED,
+      counts: NOW,
+      current: new Map([...NOW].map(([name, row]) => [name, row.count])),
+      overall: 25,
+      ...overrides,
+    });
+
+  it('counts status WON as converted, as every other report does', () => {
+    // 4 of 25 — the flags alone gave 0 %.
+    expect(seeded().conversionRate).toBe(16);
+  });
+
+  it('keeps WON and LOST off the open-stage table and out of its value', () => {
+    const { table, totals } = seeded();
+    expect(names(table)).toEqual(['New', 'Warm']);
+    expect(totals.leads).toBe(15);
+    expect(totals.totalValue).toBe('150.00');
+  });
+
+  it('marks them closed in the response, and draws LOST only while ticked', () => {
+    expect(names(seeded({ includeLost: false }).funnel)).toEqual([
+      'New',
+      'Warm',
+      'WON',
+    ]);
+    expect(
+      seeded().funnel.map(({ stage: row }) => [
+        row.name,
+        row.isClosed,
+        row.outcome,
+      ]),
+    ).toEqual([
+      ['New', false, null],
+      ['Warm', false, null],
+      ['WON', true, 'WON'],
+      ['LOST', true, 'LOST'],
+    ]);
+  });
+});

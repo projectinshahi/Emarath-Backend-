@@ -15,6 +15,7 @@ import {
   LeadAgingSummaryResponse,
   LeadHealth,
 } from './dto/lead-aging-response.dto';
+import { sortEntry } from './sort-entry';
 
 const BATCH_SIZE = 1000;
 const MAX_ROWS = 100_000;
@@ -259,7 +260,7 @@ export class LeadAgingReportService {
     const now = new Date();
     const direction: Prisma.SortOrder =
       query.direction === 'desc' ? 'desc' : 'asc';
-    const computed = query.sort ? COMPUTED_SORTS[query.sort] : undefined;
+    const computed = sortEntry(COMPUTED_SORTS, query.sort);
 
     // A computed column (owner, assignment age, activity spans) has no column to order
     // by, so the whole scoped set is built and ordered here before the page is cut —
@@ -287,10 +288,10 @@ export class LeadAgingReportService {
       return { rows: all.slice(start, start + query.size), total: all.length };
     }
 
-    const orderBy =
-      query.sort && DB_SORTS[query.sort]
-        ? [DB_SORTS[query.sort](direction), { id: 'asc' as const }]
-        : ORDER_BY;
+    const byColumn = sortEntry(DB_SORTS, query.sort);
+    const orderBy = byColumn
+      ? [byColumn(direction), { id: 'asc' as const }]
+      : ORDER_BY;
 
     // Page + count in one transaction so `total` can never describe a different snapshot
     // than `rows`.

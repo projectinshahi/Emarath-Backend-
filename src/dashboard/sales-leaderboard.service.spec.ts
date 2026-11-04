@@ -24,7 +24,19 @@ type Options = {
   values?: { userId: string; lead: { actualAmount: Prisma.Decimal | null } }[];
   goals?: Record<string, Prisma.Decimal | null>;
   role?: UserRole;
+  userId?: string;
+  team?: string | null;
+  /** Who the caller's target set (`targetMembersWhere`) admits, as the visibility query returns. */
+  visible?: string[];
 };
+
+/** The `where` of the goal-visibility query, if the service asked it. */
+function visibilityWhere(findMany: jest.Mock): unknown {
+  const call = (findMany.mock.calls as [{ where: { AND?: unknown } }][]).find(
+    ([args]) => args.where.AND !== undefined,
+  );
+  return call?.[0].where;
+}
 
 function makeService(options: Options = {}) {
   const {
@@ -40,10 +52,30 @@ function makeService(options: Options = {}) {
     ],
     goals = { [A]: dec('260'), [B]: dec('50000'), [C]: null },
     role = UserRole.SUPERADMIN,
+    userId = USER_ID,
+    team = null,
+    visible = [A, B, C],
   } = options;
 
   const groupBy = jest.fn((args: { where: { lead?: { status?: string } } }) =>
     Promise.resolve(args.where.lead?.status === 'WON' ? converted : assigned),
+  );
+
+  const members = [A, B, C].map((id) => ({
+    id,
+    name: { [A]: 'Ansar', [B]: 'Beth', [C]: 'Cara' }[id],
+    monthlyGoalAmount: goals[id] ?? null,
+  }));
+  // The members query and the avatar lookup filter by id; the goal-visibility query ANDs the
+  // caller's target set onto that, and answers with the members it admits.
+  const userFindMany = jest.fn((args: { where: { AND?: unknown } }) =>
+    Promise.resolve(
+      args.where.AND
+        ? members
+            .filter((member) => visible.includes(member.id))
+            .map(({ id }) => ({ id }))
+        : members,
+    ),
   );
 
   const prisma = {
@@ -51,19 +83,11 @@ function makeService(options: Options = {}) {
       groupBy,
       findMany: jest.fn().mockResolvedValue(values),
     },
-    user: {
-      findMany: jest.fn().mockResolvedValue(
-        [A, B, C].map((id) => ({
-          id,
-          name: { [A]: 'Ansar', [B]: 'Beth', [C]: 'Cara' }[id],
-          monthlyGoalAmount: goals[id] ?? null,
-        })),
-      ),
-    },
+    user: { findMany: userFindMany },
   } as unknown as PrismaService;
 
   const currentUser = {
-    resolve: jest.fn().mockResolvedValue({ id: USER_ID, role }),
+    resolve: jest.fn().mockResolvedValue({ id: userId, role, team }),
   } as unknown as CurrentUserService;
   const storage = {
     getSignedDownloadUrl: jest.fn().mockResolvedValue('https://signed/avatar'),
@@ -84,6 +108,7 @@ function makeService(options: Options = {}) {
     ),
     groupBy,
     getCallLeaderboard,
+    userFindMany,
   };
 }
 
@@ -164,4 +189,78 @@ describe('SalesLeaderboardService.getLeaderboard', () => {
     const { service } = makeService({ assigned: [], converted: [] });
     await expect(service.getLeaderboard(period)).resolves.toEqual([]);
   });
+});
+
+/*
+  B1-3a (DDRA-02 / ROUTES-B-02): a co-assigned lead brings a colleague's card onto an agent's or a
+  manager's board. The card's counts describe leads in the caller's scope; its "% of target" would
+  reveal the colleague's monthly goal (convertedAmount ÷ %), so it is shown only for the members of
+  the caller's own target set — the rule Team Revenue already applies.
+*/
+describe('SalesLeaderboardService.getLeaderboard — goal-derived figures by role', () => {
+  it('shows a sales agent a co-assignee’s card and counts, but no percentage of their goal', async () => {
+    const { service, userFindMany } = makeService({
+      role: UserRole.SALES_AGENT,
+      userId: A,
+      visible: [A],
+    });
+
+    const rows = await service.getLeaderboard(period);
+
+    expect(rows.find((r) => r.agentId === A)!.pctRevenueTargetAchieved).toBe(
+      1200.19,
+    );
+    const beth = rows.find((r) => r.agentId === B)!;
+    expect(beth.pctRevenueTargetAchieved).toBeNull();
+    expect(beth).toMatchObject({ leads: 8, convertedAmount: '1000' });
+    expect(beth.conversionRate).toBe(50);
+    // The agent's own target set, exactly as `targetMembersWhere` builds it.
+    expect(visibilityWhere(userFindMany)).toEqual({
+      AND: [{ id: A }, { id: { in: [A, B, C] } }],
+    });
+  });
+
+  it('shows a sales manager the goal ratios of their own team only', async () => {
+    const { service, userFindMany } = makeService({
+      role: UserRole.SALES_MANAGER,
+      team: 'Alpha',
+      goals: { [A]: dec('260'), [B]: dec('50000'), [C]: dec('100') },
+      visible: [A, B],
+    });
+
+    const rows = await service.getLeaderboard(period);
+
+    expect(rows.find((r) => r.agentId === A)!.pctRevenueTargetAchieved).toBe(
+      1200.19,
+    );
+    expect(rows.find((r) => r.agentId === B)!.pctRevenueTargetAchieved).toBe(2);
+    // Cara is on another team: her card stays, her goal ratio does not.
+    expect(
+      rows.find((r) => r.agentId === C)!.pctRevenueTargetAchieved,
+    ).toBeNull();
+    expect(visibilityWhere(userFindMany)).toEqual({
+      AND: [
+        { deletedAt: null, isActive: true, team: 'Alpha' },
+        { id: { in: [A, B, C] } },
+      ],
+    });
+  });
+
+  it.each([
+    UserRole.SUPERADMIN,
+    UserRole.CUSTOMER_SERVICE_AGENT,
+    UserRole.MARKETING_ANALYST,
+  ])(
+    'leaves %s unchanged — every goal ratio, no visibility query (ADR-0030 §2.2 pending)',
+    async (role) => {
+      const { service, userFindMany } = makeService({ role, visible: [] });
+
+      const rows = await service.getLeaderboard(period);
+
+      expect(rows.find((r) => r.agentId === B)!.pctRevenueTargetAchieved).toBe(
+        2,
+      );
+      expect(visibilityWhere(userFindMany)).toBeUndefined();
+    },
+  );
 });

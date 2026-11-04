@@ -175,11 +175,15 @@ const LOGISTICS_SHIPMENT_LABELS = new Set([
   'POST /api/logistics/orders/:id/cancel',
   'GET /api/logistics/orders/export',
 ]);
-/* The Logistics Manager alone: RTO, the QC-verified edit (Q5), the AWB correction (Q9). */
+/*
+  The Logistics Manager alone: RTO, the QC-verified edit (Q5), the AWB correction (Q9), and the
+  Tawseel account's pickup locations (Tawseel integration, Phase 1).
+*/
 const LOGISTICS_MANAGER_LABELS = new Set([
   'POST /api/logistics/orders/:id/rto',
   'PATCH /api/logistics/orders/:id',
   'PATCH /api/logistics/orders/:id/awb',
+  'GET /api/logistics/tawseel/pickup-locations',
 ]);
 /* The Sales Manager, on their own team's orders (Q1). */
 const LOGISTICS_RESUBMIT_LABELS = new Set([

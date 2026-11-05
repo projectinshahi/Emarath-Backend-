@@ -35,6 +35,7 @@
     "seed:team-members": "nest build && node dist/prisma/seed-team-members.js",
     "seed:dev-dataset": "nest build && node dist/prisma/seed-dev-dataset.js",
     "seed:dev-dataset:verify": "nest build && node dist/prisma/verify-dev-dataset.js",
+    "report:role-links": "nest build && node dist/prisma/report-role-links.js",
     "db:studio": "prisma studio"
   },
   "dependencies": {

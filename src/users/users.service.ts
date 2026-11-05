@@ -223,6 +223,7 @@ export class UsersService {
         },
         select: { id: true },
       });
+      await this.assertRoleUnchanged(tx, dto.roleId, baseRole);
 
       await this.writePermissions(tx, created.id, dto.permissions);
       await recordAuditEvents(tx, [
@@ -261,8 +262,11 @@ export class UsersService {
       await this.assertCredentialsFree(dto.email, null, id);
     }
 
+    // The internal role follows the named role only when the edit picks another one (ADR-0101):
+    // the wizard re-sends the current role on every save, and re-reading it would silently move
+    // a member whose role was re-pointed before roles with members were frozen.
     const baseRole =
-      dto.roleId !== undefined
+      dto.roleId !== undefined && dto.roleId !== existing.roleId
         ? await this.resolveBaseRole(dto.roleId)
         : undefined;
     await this.validateConfig(dto, id);
@@ -317,6 +321,9 @@ export class UsersService {
         },
         select: { id: true },
       });
+      if (dto.roleId !== undefined && baseRole !== undefined) {
+        await this.assertRoleUnchanged(tx, dto.roleId, baseRole);
+      }
 
       if (dto.permissions !== undefined) {
         await tx.userModulePermission.deleteMany({ where: { userId: id } });
@@ -503,6 +510,28 @@ export class UsersService {
     });
     if (!role) throw new BadRequestException('That role does not exist.');
     return role.baseRole;
+  }
+
+  /**
+   * Re-reads the assigned role after the account's write, inside the same transaction
+   * (ADR-0101). The write's foreign-key check waits on a Roles & Permissions edit that holds the
+   * role's row lock, so if that edit re-pointed the role (allowed only while nobody held it), this
+   * read sees it and the assignment is refused rather than stored with the old base role.
+   */
+  private async assertRoleUnchanged(
+    tx: Prisma.TransactionClient,
+    roleId: string,
+    baseRole: UserRole,
+  ): Promise<void> {
+    const role = await tx.role.findFirst({
+      where: { id: roleId, baseRole, deletedAt: null },
+      select: { id: true },
+    });
+    if (!role) {
+      throw new ConflictException(
+        'That role was changed while this was being saved. Reload and try again.',
+      );
+    }
   }
 
   /**

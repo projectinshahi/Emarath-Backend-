@@ -56,6 +56,9 @@ export type AuditAction =
   | 'UNARCHIVED'
   | 'DELETED'
   | 'DELETE_BLOCKED'
+  // An edit refused with nothing changed (ADR-0101: a role's base role), with the reason in
+  // `metadata`.
+  | 'UPDATE_BLOCKED'
   | 'RENAMED'
   // The Logistics lifecycle (ADR-0085 B14). Each carries the order's before/after status,
   // and `leadId` keeps it on the lead's own journey.

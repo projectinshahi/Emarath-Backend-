@@ -121,6 +121,8 @@ function makeService(actorId = ACTOR) {
     $queryRaw: queryRaw,
     $executeRaw: executeRaw,
     user: { create, update, updateMany, findUniqueOrThrow, findFirst },
+    // The assigned role, re-read after the write (ADR-0101).
+    role: { findFirst: roleFindFirst },
     userModulePermission: {
       deleteMany: permissionDeleteMany,
       createMany: permissionCreateMany,
@@ -934,5 +936,85 @@ describe('UsersService — the Team field (Teams v1)', () => {
       mocks.service.create({ ...CREATE_DTO, team: 'Alpha' }),
     ).rejects.toThrow(/cannot join a team/);
     expect(mocks.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('UsersService — role assignment and a role re-pointed meanwhile (ADR-0101)', () => {
+  const NEW_ROLE = '55555555-5555-4555-8555-555555555555';
+
+  function arrange() {
+    const mocks = makeService();
+    mocks.findFirst.mockResolvedValue(liveRow());
+    mocks.findUniqueOrThrow.mockResolvedValue(detailRow());
+    mocks.update.mockResolvedValue({ id: OTHER });
+    mocks.create.mockResolvedValue({ id: OTHER });
+    mocks.leadFormFindFirst.mockResolvedValue({ id: FORM_ID });
+    return mocks;
+  }
+
+  const savedRole = (update: jest.Mock): unknown =>
+    ((update.mock.calls as unknown[][])[0][0] as { data: { role?: unknown } })
+      .data.role;
+
+  it('keeps the internal role when a save re-sends the role the member already has', async () => {
+    const mocks = arrange();
+
+    await mocks.service.update(OTHER, { roleId: ROLE_ID, jobTitle: 'Lead' });
+
+    expect(mocks.roleFindFirst).not.toHaveBeenCalled();
+    expect(savedRole(mocks.update)).toBeUndefined();
+  });
+
+  it('re-reads a newly assigned role after the write, and stores its base role', async () => {
+    const mocks = arrange();
+    mocks.roleFindFirst.mockResolvedValue({
+      id: NEW_ROLE,
+      baseRole: UserRole.SALES_MANAGER,
+    });
+
+    await mocks.service.update(OTHER, { roleId: NEW_ROLE });
+
+    expect(savedRole(mocks.update)).toBe(UserRole.SALES_MANAGER);
+    expect(mocks.roleFindFirst).toHaveBeenLastCalledWith({
+      where: {
+        id: NEW_ROLE,
+        baseRole: UserRole.SALES_MANAGER,
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+    expect(mocks.update.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.roleFindFirst.mock.invocationCallOrder[1],
+    );
+  });
+
+  it('refuses an assignment whose role was re-pointed while it waited, recording nothing', async () => {
+    const mocks = arrange();
+    mocks.roleFindFirst
+      .mockResolvedValueOnce({ baseRole: UserRole.SALES_MANAGER })
+      .mockResolvedValueOnce(null);
+
+    await expect(
+      mocks.service.update(OTHER, { roleId: NEW_ROLE }),
+    ).rejects.toThrow(
+      new ConflictException(
+        'That role was changed while this was being saved. Reload and try again.',
+      ),
+    );
+    expect(mocks.auditCreateMany).not.toHaveBeenCalled();
+    expect(mocks.revokeAllForUser).not.toHaveBeenCalled();
+  });
+
+  it('refuses a new member the same way', async () => {
+    const mocks = arrange();
+    mocks.findFirst.mockResolvedValue(null); // no credential clash
+    mocks.roleFindFirst
+      .mockResolvedValueOnce({ baseRole: UserRole.SALES_AGENT })
+      .mockResolvedValueOnce(null);
+
+    await expect(
+      mocks.service.create({ ...CREATE_DTO }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(mocks.auditCreateMany).not.toHaveBeenCalled();
   });
 });

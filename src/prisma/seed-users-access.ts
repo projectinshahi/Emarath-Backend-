@@ -2,36 +2,19 @@
  * Users & Access reference data (ADR-0055): the built-in roles and the one
  * built-in lead form the "Create A Team Member" wizard needs on a fresh database.
  *
- * Idempotent upserts by unique `name`; the update branch refreshes `baseRole` and
- * clears `deletedAt` (re-seeding is the way to restore a retired built-in) but never
- * touches rows this seed did not define — custom roles created later are untouched.
+ * Roles are found by their built-in key, not their name (ADR-0101): a missing built-in is
+ * created, and every existing role — built-in or custom, renamed, moved or removed — is left
+ * exactly as it is, so re-running never duplicates a role or changes anyone's access.
  *
  * Production-guarded like every other seed here: loading reference data in a real
  * environment is a deliberate human action, not something a script decides.
  */
 import 'dotenv/config';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient, UserRole } from '../generated/prisma/client';
+import { PrismaClient } from '../generated/prisma/client';
 import { LEAD_SYSTEM_FIELDS } from '../lead-forms/lead-system-fields';
+import { seedBuiltInRoles } from '../roles/built-in-roles';
 import { assertSeedTarget } from './database-target';
-
-/**
- * The built-in role names, one per UserRole: AUTH-01.1's five user types and the four
- * post-sale roles (ADR-0084; QC since the 2026-10-01 clarification, seeded under Logistics
- * Manager). Further custom roles are created through the Roles & Permissions screen — none is
- * invented here.
- */
-const ROLES: { name: string; baseRole: UserRole }[] = [
-  { name: 'Account Holder', baseRole: UserRole.SUPERADMIN },
-  { name: 'Sales Manager', baseRole: UserRole.SALES_MANAGER },
-  { name: 'Sales Agent', baseRole: UserRole.SALES_AGENT },
-  { name: 'Customer Service', baseRole: UserRole.CUSTOMER_SERVICE_AGENT },
-  { name: 'Marketing Analyst', baseRole: UserRole.MARKETING_ANALYST },
-  { name: 'Logistics Manager', baseRole: UserRole.LOGISTICS_MANAGER },
-  { name: 'Logistics Executive', baseRole: UserRole.LOGISTICS_EXECUTIVE },
-  { name: 'Accounts Executive', baseRole: UserRole.ACCOUNTS_EXECUTIVE },
-  { name: 'QC', baseRole: UserRole.QC },
-];
 
 /** The one lead form the reference shows as a built-in option. */
 const LEAD_FORMS = ['Custom Lead Form'];
@@ -55,26 +38,13 @@ async function main(): Promise<void> {
   });
 
   try {
-    for (const role of ROLES) {
-      await prisma.role.upsert({
-        where: { name: role.name },
-        create: role,
-        update: { baseRole: role.baseRole, deletedAt: null },
-      });
-    }
-
-    // Q1 (2026-10-01): QC is a separate role under the Logistics Manager. The hierarchy is the
-    // Roles & Permissions org chart only — what QC may do comes from its base role — and an
-    // admin's later re-parenting is left alone.
-    const logisticsManager = await prisma.role.findUnique({
-      where: { name: 'Logistics Manager' },
-      select: { id: true },
-    });
-    if (logisticsManager) {
-      await prisma.role.updateMany({
-        where: { name: 'QC', parentId: null },
-        data: { parentId: logisticsManager.id },
-      });
+    const builtIns = await seedBuiltInRoles(prisma);
+    if (builtIns.skipped.length > 0) {
+      console.warn(
+        `[users-access] built-in role(s) ${builtIns.skipped.join(', ')} not created: another ` +
+          'role already has the name. That role was left as it is; review it on the Roles & ' +
+          'Permissions screen.',
+      );
     }
 
     for (const name of LEAD_FORMS) {
@@ -122,9 +92,9 @@ async function main(): Promise<void> {
     const roles = await prisma.role.count({ where: { deletedAt: null } });
     const forms = await prisma.leadForm.count({ where: { deletedAt: null } });
     console.log(
-      `[users-access] ${ROLES.length} built-in role(s) and ` +
-        `${LEAD_FORMS.length} lead form(s) upserted; ${roles} role(s), ` +
-        `${forms} form(s) now live.`,
+      `[users-access] built-in roles: ${builtIns.created.length} created, ` +
+        `${builtIns.kept.length} already present; ${LEAD_FORMS.length} lead form(s) ` +
+        `upserted; ${roles} role(s), ${forms} form(s) now live.`,
     );
   } finally {
     await prisma.$disconnect();

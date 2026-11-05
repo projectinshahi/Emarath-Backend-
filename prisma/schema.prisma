@@ -195,6 +195,11 @@ model Role {
   name     String   @unique @db.VarChar(120)
   baseRole UserRole @map("base_role")
 
+  /// Set on a built-in role only (ADR-0101): its identity, so the seed finds it whatever an
+  /// admin renames it to. A built-in keeps its base role and cannot be deleted; null means a
+  /// custom role made on the Roles & Permissions screen.
+  systemKey String? @unique @map("system_key") @db.VarChar(40)
+
   /// Hierarchy parent (ADR-0056). Null is a root role. `Restrict` rather than cascade:
   /// deleting a parent must never silently take its subtree — the service refuses while
   /// children remain, so a delete is always an explicit, one-role decision.

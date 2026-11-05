@@ -24,7 +24,7 @@
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '../generated/prisma/client';
+import { PrismaClient, UserRole } from '../generated/prisma/client';
 import { PERMISSION_CATALOG } from '../users/permission-catalog';
 import { assertSeedTarget } from './database-target';
 
@@ -71,7 +71,8 @@ interface SampleMember {
   firstName: string;
   lastName: string;
   email: string;
-  roleName: string;
+  /** The built-in role (ADR-0101), found by key so a renamed role still matches. */
+  roleKey: UserRole;
   jobTitle: string;
   team: string;
   phoneSuffix: string;
@@ -95,7 +96,7 @@ const MEMBERS: SampleMember[] = [
     firstName: 'Ahmed',
     lastName: 'Rahman',
     email: 'sample.ahmed.rahman@emarath.dev',
-    roleName: 'Sales Manager',
+    roleKey: UserRole.SALES_MANAGER,
     jobTitle: 'Sales Manager',
     team: 'Sales',
     phoneSuffix: '01',
@@ -116,7 +117,7 @@ const MEMBERS: SampleMember[] = [
     firstName: 'Sarah',
     lastName: 'Thomas',
     email: 'sample.sarah.thomas@emarath.dev',
-    roleName: 'Sales Agent',
+    roleKey: UserRole.SALES_AGENT,
     jobTitle: 'BDE',
     team: 'Sales',
     phoneSuffix: '02',
@@ -137,7 +138,7 @@ const MEMBERS: SampleMember[] = [
     firstName: 'Arjun',
     lastName: 'Kumar',
     email: 'sample.arjun.kumar@emarath.dev',
-    roleName: 'Sales Agent',
+    roleKey: UserRole.SALES_AGENT,
     jobTitle: 'BDE',
     team: 'Sales',
     phoneSuffix: '03',
@@ -158,7 +159,7 @@ const MEMBERS: SampleMember[] = [
     firstName: 'Neha',
     lastName: 'Sharma',
     email: 'sample.neha.sharma@emarath.dev',
-    roleName: 'Customer Service',
+    roleKey: UserRole.CUSTOMER_SERVICE_AGENT,
     jobTitle: 'Support Executive',
     team: 'Support',
     phoneSuffix: '04',
@@ -179,7 +180,7 @@ const MEMBERS: SampleMember[] = [
     firstName: 'Mohammed',
     lastName: 'Faisal',
     email: 'sample.mohammed.faisal@emarath.dev',
-    roleName: 'Customer Service',
+    roleKey: UserRole.CUSTOMER_SERVICE_AGENT,
     jobTitle: 'Support Executive',
     team: 'Support',
     phoneSuffix: '05',
@@ -200,7 +201,7 @@ const MEMBERS: SampleMember[] = [
     firstName: 'Priya',
     lastName: 'Nair',
     email: 'sample.priya.nair@emarath.dev',
-    roleName: 'Marketing Analyst',
+    roleKey: UserRole.MARKETING_ANALYST,
     jobTitle: 'Marketing Analyst',
     team: 'Marketing',
     phoneSuffix: '06',
@@ -221,7 +222,7 @@ const MEMBERS: SampleMember[] = [
     firstName: 'Daniel',
     lastName: 'Joseph',
     email: 'sample.daniel.joseph@emarath.dev',
-    roleName: 'Sales Agent',
+    roleKey: UserRole.SALES_AGENT,
     jobTitle: 'BDE',
     team: 'Sales',
     phoneSuffix: '07',
@@ -242,7 +243,7 @@ const MEMBERS: SampleMember[] = [
     firstName: 'Aisha',
     lastName: 'Khan',
     email: 'sample.aisha.khan@emarath.dev',
-    roleName: 'Customer Service',
+    roleKey: UserRole.CUSTOMER_SERVICE_AGENT,
     jobTitle: 'Support Executive',
     team: 'Support',
     phoneSuffix: '08',
@@ -263,7 +264,7 @@ const MEMBERS: SampleMember[] = [
     firstName: 'Rahul',
     lastName: 'Menon',
     email: 'sample.rahul.menon@emarath.dev',
-    roleName: 'Sales Agent',
+    roleKey: UserRole.SALES_AGENT,
     jobTitle: 'BDE',
     team: 'Sales',
     phoneSuffix: '09',
@@ -284,7 +285,7 @@ const MEMBERS: SampleMember[] = [
     firstName: 'Maria',
     lastName: 'George',
     email: 'sample.maria.george@emarath.dev',
-    roleName: 'Marketing Analyst',
+    roleKey: UserRole.MARKETING_ANALYST,
     jobTitle: 'Marketing Analyst',
     team: 'Marketing',
     phoneSuffix: '10',
@@ -350,7 +351,7 @@ async function main(): Promise<void> {
   try {
     const roles = await prisma.role.findMany({
       where: { deletedAt: null },
-      select: { id: true, name: true, baseRole: true },
+      select: { id: true, systemKey: true, baseRole: true },
     });
     if (roles.length === 0) {
       throw new Error(
@@ -375,9 +376,9 @@ async function main(): Promise<void> {
     let ahmedId: string | null = null;
 
     for (const member of MEMBERS) {
-      const role = roles.find((row) => row.name === member.roleName);
+      const role = roles.find((row) => row.systemKey === member.roleKey);
       if (!role) {
-        throw new Error(`Role "${member.roleName}" is not seeded.`);
+        throw new Error(`Built-in role ${member.roleKey} is not seeded.`);
       }
 
       const lastSeenAt =

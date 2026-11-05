@@ -2,15 +2,17 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '../generated/prisma/client';
+import { Prisma, UserRole } from '../generated/prisma/client';
 import { CurrentUserService } from '../auth/current-user';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AuditActor,
   AuditEventInput,
   AuditState,
+  recordAfterEffect,
   recordAuditEvents,
   stateChangeEvents,
   userActor,
@@ -28,12 +30,27 @@ const ROLE_SELECT = {
   id: true,
   name: true,
   baseRole: true,
+  systemKey: true,
   parentId: true,
   position: true,
   createdAt: true,
   createdBy: { select: { name: true } },
   _count: { select: { users: { where: { deletedAt: null } } } },
 } satisfies Prisma.RoleSelect;
+
+/** Why a role edit or delete was refused, as its UPDATE_BLOCKED / DELETE_BLOCKED event says. */
+type RoleRefusal =
+  { reason: 'BUILT_IN_ROLE' } | { reason: 'ROLE_HAS_MEMBERS'; members: number };
+
+function refusalMessage(refusal: RoleRefusal, deleting: boolean): string {
+  if (refusal.reason === 'BUILT_IN_ROLE') {
+    return deleting
+      ? 'Built-in roles cannot be deleted. You can rename them.'
+      : 'Built-in roles keep their access level. You can rename them, or create a custom role for a different access level.';
+  }
+  const people = `${refusal.members} team member${refusal.members === 1 ? '' : 's'}`;
+  return `This role is assigned to ${people}, so its access level cannot change while they hold it. Move them to another role through an approved change first; their access is never changed automatically.`;
+}
 
 type RoleRow = Prisma.RoleGetPayload<{ select: typeof ROLE_SELECT }>;
 
@@ -78,6 +95,8 @@ function roleEvent(
  */
 @Injectable()
 export class RolesService {
+  private readonly logger = new Logger(RolesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly currentUser: CurrentUserService,
@@ -131,7 +150,16 @@ export class RolesService {
     return this.requireNode(created.id);
   }
 
-  /** Renames, re-points or re-parents one role. */
+  /**
+   * Renames, re-points or re-parents one role.
+   *
+   * A new base role is refused for a built-in role, and for any role someone holds (ADR-0101):
+   * members keep the internal role they were given when assigned, so re-pointing the role would
+   * leave the screen showing an access level its members do not have. The member count is read
+   * under the role's row lock, which a concurrent assignment's foreign-key check waits on, so a
+   * member assigned at the same moment is either counted here or sees the new base role
+   * (`UsersService.assertRoleUnchanged`). A refused edit changes nothing and is recorded.
+   */
   async update(id: string, dto: UpdateRoleDto): Promise<RoleNode> {
     const rows = await this.loadGraph();
     const role = this.requireRole(rows, id);
@@ -158,24 +186,45 @@ export class RolesService {
     }
 
     const actor = userActor(await this.currentUser.resolve());
-    await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM roles WHERE id = ${id}::uuid FOR UPDATE`;
-      const select = { name: true, baseRole: true, parentId: true } as const;
-      const before = await tx.role.findUniqueOrThrow({ where: { id }, select });
-      const after = await tx.role.update({ where: { id }, data, select });
-      const events = stateChangeEvents(
-        {
-          entityType: 'ROLE',
-          entityId: id,
-          leadId: null,
-          actor,
-          source: 'roles.update',
-        },
-        roleState(before),
-        roleState(after),
-      );
-      if (events.length > 0) await recordAuditEvents(tx, events);
-    });
+    const refusal = await this.prisma.$transaction(
+      async (tx): Promise<RoleRefusal | null> => {
+        await tx.$queryRaw`SELECT id FROM roles WHERE id = ${id}::uuid FOR UPDATE`;
+        const select = { name: true, baseRole: true, parentId: true } as const;
+        const before = await tx.role.findUniqueOrThrow({
+          where: { id },
+          select: { ...select, systemKey: true },
+        });
+        if (dto.baseRole !== undefined && dto.baseRole !== before.baseRole) {
+          if (before.systemKey) return { reason: 'BUILT_IN_ROLE' };
+          const members = await tx.user.count({
+            where: { roleId: id, deletedAt: null },
+          });
+          if (members > 0) return { reason: 'ROLE_HAS_MEMBERS', members };
+        }
+        const after = await tx.role.update({ where: { id }, data, select });
+        const events = stateChangeEvents(
+          {
+            entityType: 'ROLE',
+            entityId: id,
+            leadId: null,
+            actor,
+            source: 'roles.update',
+          },
+          roleState(before),
+          roleState(after),
+        );
+        if (events.length > 0) await recordAuditEvents(tx, events);
+        return null;
+      },
+    );
+
+    if (refusal) {
+      await this.recordRefusal(id, 'UPDATE_BLOCKED', actor, 'roles.update', {
+        ...refusal,
+        attemptedBaseRole: dto.baseRole ?? null,
+      });
+      throw new ConflictException(refusalMessage(refusal, false));
+    }
     return this.requireNode(id);
   }
 
@@ -232,11 +281,24 @@ export class RolesService {
    * Children and assigned users both block: cascading would silently strip privileges
    * from real accounts, and re-parenting orphans on the user's behalf would guess at an
    * org-structure decision that is not ours to make. Soft delete (`deletedAt`) matches
-   * every other model, so the row survives for audit.
+   * every other model, so the row survives for audit. A built-in role is never removed
+   * (ADR-0101); that refusal is recorded.
    */
   async remove(id: string): Promise<{ id: string }> {
     const rows = await this.loadGraph();
-    this.requireRole(rows, id);
+    const role = this.requireRole(rows, id);
+
+    if (role.systemKey) {
+      const refusal: RoleRefusal = { reason: 'BUILT_IN_ROLE' };
+      await this.recordRefusal(
+        id,
+        'DELETE_BLOCKED',
+        userActor(await this.currentUser.resolve()),
+        'roles.delete',
+        refusal,
+      );
+      throw new ConflictException(refusalMessage(refusal, true));
+    }
 
     if (rows.some((r) => r.parentId === id)) {
       throw new ConflictException(
@@ -275,14 +337,44 @@ export class RolesService {
 
   // ---------- internals ----------
 
-  /** Just the shape the graph rules need: id, parent and sibling order. */
+  /** Just the shape the graph rules need: id, parent and sibling order, plus the built-in key. */
   private loadGraph(): Promise<
-    { id: string; name: string; parentId: string | null; position: number }[]
+    {
+      id: string;
+      name: string;
+      parentId: string | null;
+      position: number;
+      systemKey: string | null;
+    }[]
   > {
     return this.prisma.role.findMany({
       where: { deletedAt: null },
-      select: { id: true, name: true, parentId: true, position: true },
+      select: {
+        id: true,
+        name: true,
+        parentId: true,
+        position: true,
+        systemKey: true,
+      },
       orderBy: { position: 'asc' },
+    });
+  }
+
+  /**
+   * A refused edit or delete, recorded after the fact like a refused sign-in (ADR-0100): nothing
+   * changed, so there is no transaction to join, and an audit outage never turns the refusal
+   * into a different answer.
+   */
+  private recordRefusal(
+    id: string,
+    action: 'UPDATE_BLOCKED' | 'DELETE_BLOCKED',
+    actor: AuditActor,
+    source: string,
+    metadata: RoleRefusal & { attemptedBaseRole?: UserRole | null },
+  ): Promise<void> {
+    return recordAfterEffect(this.prisma, this.logger, {
+      ...roleEvent(id, action, actor, source, {}),
+      metadata,
     });
   }
 
@@ -407,6 +499,7 @@ export class RolesService {
         id: row.id,
         name: row.name,
         baseRole: row.baseRole,
+        builtIn: row.systemKey !== null,
         parentId: row.parentId,
         position: row.position,
         level: this.depthOf(parents, row.id),

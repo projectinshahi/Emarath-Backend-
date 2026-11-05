@@ -27,6 +27,7 @@ function fullRows() {
   return graph().map((r, index) => ({
     ...r,
     baseRole: UserRole.SALES_AGENT,
+    systemKey: index === 0 ? 'SUPERADMIN' : null,
     createdAt: new Date('2026-02-04T18:31:45.000Z'),
     createdBy: index === 0 ? null : { name: 'Emarath Admin' },
     _count: { users: index },
@@ -47,6 +48,7 @@ function makeService() {
   });
   const roleUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
   const auditCreateMany = jest.fn();
+  const queryRaw = jest.fn().mockResolvedValue([]);
   // Callback transactions run against the same double; array ones resolve their operations.
   const transaction = jest.fn((arg: ((tx: unknown) => unknown) | unknown[]) =>
     typeof arg === 'function' ? arg(prisma) : Promise.all(arg),
@@ -63,7 +65,7 @@ function makeService() {
     },
     user: { count: userCount },
     auditEvent: { createMany: auditCreateMany },
-    $queryRaw: jest.fn().mockResolvedValue([]),
+    $queryRaw: queryRaw,
     $transaction: transaction,
   } as unknown as PrismaService;
 
@@ -84,6 +86,7 @@ function makeService() {
     userCount,
     transaction,
     auditCreateMany,
+    queryRaw,
   };
 }
 
@@ -105,6 +108,8 @@ describe('RolesService.list', () => {
     expect(nodes.map((n) => n.assignedCount)).toEqual([0, 1, 2]);
     expect(nodes[0].createdByName).toBeNull();
     expect(nodes[1].createdByName).toBe('Emarath Admin');
+    // A built-in is the row with a key (ADR-0101), whatever it is called.
+    expect(nodes.map((n) => n.builtIn)).toEqual([true, false, false]);
   });
 
   it('excludes soft-deleted roles (CLAUDE.md §11 — no automatic filter)', async () => {
@@ -456,5 +461,186 @@ describe('RolesService.remove', () => {
     expect(userCount).toHaveBeenCalledWith({
       where: { roleId: GRANDCHILD, deletedAt: null },
     });
+  });
+});
+
+/** The graph with ROOT as the built-in "Account Holder" (ADR-0101). */
+function keyedGraph() {
+  return graph().map((r) => ({
+    ...r,
+    systemKey: r.id === ROOT ? 'SUPERADMIN' : null,
+  }));
+}
+
+describe('RolesService — built-in roles and roles with members (ADR-0101)', () => {
+  it('never deletes a built-in role, records the refusal, and checks nothing else first', async () => {
+    const mocks = makeService();
+    mocks.roleFindMany.mockResolvedValue(keyedGraph());
+
+    await expect(mocks.service.remove(ROOT)).rejects.toThrow(
+      new ConflictException(
+        'Built-in roles cannot be deleted. You can rename them.',
+      ),
+    );
+    expect(mocks.roleUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.userCount).not.toHaveBeenCalled();
+    expect(mocks.auditCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          entityType: 'ROLE',
+          entityId: ROOT,
+          action: 'DELETE_BLOCKED',
+          actorId: ADMIN,
+          source: 'roles.delete',
+          metadata: { reason: 'BUILT_IN_ROLE' },
+        }),
+      ],
+    });
+  });
+
+  it('still deletes an unused custom role', async () => {
+    const mocks = makeService();
+    mocks.roleFindMany.mockResolvedValue(keyedGraph());
+    mocks.userCount.mockResolvedValue(0);
+
+    await expect(mocks.service.remove(GRANDCHILD)).resolves.toEqual({
+      id: GRANDCHILD,
+    });
+    expect(mocks.roleUpdateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a new base role for a built-in role, changes nothing and records why', async () => {
+    const mocks = makeService();
+    mocks.roleFindMany.mockResolvedValue(keyedGraph());
+    mocks.roleFindUniqueOrThrow.mockResolvedValue({
+      name: 'Account Holder',
+      baseRole: UserRole.SUPERADMIN,
+      parentId: null,
+      systemKey: 'SUPERADMIN',
+    });
+
+    await expect(
+      mocks.service.update(ROOT, { baseRole: UserRole.SALES_AGENT }),
+    ).rejects.toThrow(/Built-in roles keep their access level/);
+
+    expect(mocks.roleUpdate).not.toHaveBeenCalled();
+    expect(mocks.auditCreateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          entityId: ROOT,
+          action: 'UPDATE_BLOCKED',
+          source: 'roles.update',
+          metadata: {
+            reason: 'BUILT_IN_ROLE',
+            attemptedBaseRole: 'SALES_AGENT',
+          },
+        }),
+      ],
+    });
+  });
+
+  it('renames a built-in role, as long as its base role stays (the edit form re-sends it)', async () => {
+    const mocks = makeService();
+    mocks.roleFindMany
+      .mockResolvedValueOnce(keyedGraph())
+      .mockResolvedValue(fullRows());
+    mocks.roleFindFirst.mockResolvedValue(null); // name free
+    mocks.roleFindUniqueOrThrow.mockResolvedValue({
+      name: 'Account Holder',
+      baseRole: UserRole.SUPERADMIN,
+      parentId: null,
+      systemKey: 'SUPERADMIN',
+    });
+    mocks.roleUpdate.mockResolvedValue({
+      name: 'Admin',
+      baseRole: UserRole.SUPERADMIN,
+      parentId: null,
+    });
+
+    await mocks.service.update(ROOT, {
+      name: 'Admin',
+      baseRole: UserRole.SUPERADMIN,
+    });
+
+    const [call] = mocks.roleUpdate.mock.calls[0] as [PrismaCall];
+    expect(call.data).toEqual({
+      name: 'Admin',
+      baseRole: UserRole.SUPERADMIN,
+    });
+    expect(mocks.userCount).not.toHaveBeenCalled();
+    expect(mocks.auditCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          entityId: ROOT,
+          before: { name: 'Account Holder' },
+          after: { name: 'Admin' },
+        }),
+      ],
+    });
+  });
+
+  it('refuses a new base role for a custom role someone holds, counting members under the row lock', async () => {
+    const mocks = makeService();
+    mocks.roleFindMany.mockResolvedValue(keyedGraph());
+    mocks.userCount.mockResolvedValue(2);
+
+    await expect(
+      mocks.service.update(CHILD, { baseRole: UserRole.SALES_MANAGER }),
+    ).rejects.toThrow(
+      new ConflictException(
+        'This role is assigned to 2 team members, so its access level cannot change while they hold it. Move them to another role through an approved change first; their access is never changed automatically.',
+      ),
+    );
+
+    expect(mocks.userCount).toHaveBeenCalledWith({
+      where: { roleId: CHILD, deletedAt: null },
+    });
+    expect(mocks.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.userCount.mock.invocationCallOrder[0],
+    );
+    expect(mocks.roleUpdate).not.toHaveBeenCalled();
+    expect(mocks.auditCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          entityId: CHILD,
+          action: 'UPDATE_BLOCKED',
+          metadata: {
+            reason: 'ROLE_HAS_MEMBERS',
+            members: 2,
+            attemptedBaseRole: 'SALES_MANAGER',
+          },
+        }),
+      ],
+    });
+  });
+
+  it('re-points a custom role nobody holds', async () => {
+    const mocks = makeService();
+    mocks.roleFindMany
+      .mockResolvedValueOnce(keyedGraph())
+      .mockResolvedValue(fullRows());
+    mocks.userCount.mockResolvedValue(0);
+    mocks.roleUpdate.mockResolvedValue({
+      name: 'User',
+      baseRole: UserRole.SALES_MANAGER,
+      parentId: ROOT,
+    });
+
+    await mocks.service.update(CHILD, { baseRole: UserRole.SALES_MANAGER });
+
+    expect(mocks.roleUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers the refusal the same way when its audit write fails', async () => {
+    const mocks = makeService();
+    mocks.roleFindMany.mockResolvedValue(keyedGraph());
+    mocks.userCount.mockResolvedValue(1);
+    mocks.auditCreateMany.mockRejectedValue(new Error('audit down'));
+
+    await expect(
+      mocks.service.update(CHILD, { baseRole: UserRole.QC }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(mocks.roleUpdate).not.toHaveBeenCalled();
   });
 });

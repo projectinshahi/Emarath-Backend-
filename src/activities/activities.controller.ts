@@ -10,6 +10,8 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
+import { Roles } from '../auth/roles.decorator';
+import { RECORD_DELETE_ROLES } from '../auth/role-groups';
 import { ActivitiesService } from './activities.service';
 import { CreateActivityDto } from './dto/create-activity.dto';
 import { UpdateActivityDto } from './dto/update-activity.dto';
@@ -57,8 +59,9 @@ export class ActivitiesController {
     return this.activities.update(id, dto);
   }
 
-  /** DELETE /api/activities/:id — soft-delete a follow-up (ACT-06.1). */
+  /** DELETE /api/activities/:id — soft-delete a follow-up (ACT-06.1); the administrator only. */
   @Delete(':id')
+  @Roles(...RECORD_DELETE_ROLES)
   @HttpCode(200)
   remove(@Param('id', ParseUUIDPipe) id: string): Promise<{ id: string }> {
     return this.activities.delete(id);

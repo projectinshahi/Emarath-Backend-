@@ -1,4 +1,5 @@
 import {
+  Logger,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -106,7 +107,7 @@ const dto = (over: Partial<{ email: string; password: string }> = {}) => ({
 describe('AuthService.login (AUTH-01.2/01.3)', () => {
   it('issues an access token AND a refresh token with the basic profile, no hash (AC1/AC5)', async () => {
     const { service, signAsync, issue } = makeService(USER_ROW);
-    const result = await service.login(dto(), 'jest-agent');
+    const result = await service.login(dto(), { userAgent: 'jest-agent' });
 
     expect(result.accessToken).toBe('signed.jwt.token');
     expect(result.refreshToken).toBe('raw-refresh-token');
@@ -309,6 +310,228 @@ describe('AuthService.logout (AUTH-01.5)', () => {
     const { service, revokeByRawToken } = makeService(USER_ROW);
     await expect(service.logout(undefined)).resolves.toBeUndefined();
     expect(revokeByRawToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('AuthService sign-in and sign-out audit (ADR-0100)', () => {
+  const CLIENT = { ip: '203.0.113.7', userAgent: 'Mozilla/5.0 (jest)' };
+  type Row = {
+    entityType: string;
+    entityId: string;
+    leadId: string | null;
+    action: string;
+    actorType: string;
+    actorId: string | null;
+    source: string;
+    metadata: Record<string, unknown>;
+  };
+  const rowsOf = (createMany: jest.Mock): Row[] =>
+    (createMany.mock.calls as [{ data: Row[] }][]).flatMap(
+      ([args]) => args.data,
+    );
+
+  let warn: jest.SpyInstance;
+  let error: jest.SpyInstance;
+  beforeEach(() => {
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('records a successful sign-in on the account, by the account, with its IP and browser', async () => {
+    const { service, auditCreateMany } = makeService(USER_ROW);
+
+    await service.login(dto(), CLIENT);
+
+    expect(rowsOf(auditCreateMany)).toEqual([
+      {
+        entityType: 'USER',
+        entityId: USER_ROW.id,
+        leadId: null,
+        action: 'LOGIN',
+        actorType: 'USER',
+        actorId: USER_ROW.id,
+        source: 'auth.login',
+        before: undefined,
+        after: undefined,
+        metadata: { ip: CLIENT.ip, userAgent: CLIENT.userAgent },
+      },
+    ]);
+  });
+
+  it('records a wrong password on a real account as LOGIN_FAILED by an anonymous caller', async () => {
+    const { service, auditCreateMany, issue } = makeService(USER_ROW);
+
+    await expect(
+      service.login(dto({ password: 'wrong' }), CLIENT),
+    ).rejects.toThrow(new UnauthorizedException('Invalid email or password.'));
+
+    expect(issue).not.toHaveBeenCalled();
+    const rows = rowsOf(auditCreateMany);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      entityType: 'USER',
+      entityId: USER_ROW.id,
+      action: 'LOGIN_FAILED',
+      actorType: 'ANONYMOUS',
+      actorId: null,
+      source: 'auth.login',
+      metadata: { ...CLIENT, reason: 'INVALID_PASSWORD' },
+    });
+  });
+
+  it('records a deactivated account’s attempt with the reason, even with the right password', async () => {
+    const { service, auditCreateMany } = makeService({
+      ...USER_ROW,
+      isActive: false,
+    });
+
+    await expect(service.login(dto(), CLIENT)).rejects.toThrow(
+      new UnauthorizedException('Invalid email or password.'),
+    );
+
+    expect(rowsOf(auditCreateMany)).toEqual([
+      expect.objectContaining({
+        action: 'LOGIN_FAILED',
+        actorType: 'ANONYMOUS',
+        metadata: { ...CLIENT, reason: 'ACCOUNT_INACTIVE' },
+      }),
+    ]);
+  });
+
+  it('keeps nothing the caller typed: no password and no address in any event', async () => {
+    const { service, auditCreateMany } = makeService(USER_ROW);
+
+    await service.login(dto(), CLIENT);
+    await expect(
+      service.login(dto({ password: 'Typed-Secret-9' }), CLIENT),
+    ).rejects.toThrow(UnauthorizedException);
+
+    const written = JSON.stringify(rowsOf(auditCreateMany));
+    expect(written).not.toContain(PASSWORD);
+    expect(written).not.toContain('Typed-Secret-9');
+    expect(written).not.toContain(USER_ROW.email);
+    expect(written).not.toContain('raw-refresh-token');
+    expect(written).not.toContain('signed.jwt.token');
+  });
+
+  // Owner decision O8 (2026-11-05): an address that names no account goes to the server log only.
+  it('logs an unknown address’s attempt to the server log with the caller but never the address', async () => {
+    const { service, auditCreateMany } = makeService(null);
+
+    await expect(
+      service.login(
+        dto({ email: 'nobody@emarath.local', password: 'Typed-Secret-9' }),
+        CLIENT,
+      ),
+    ).rejects.toThrow(new UnauthorizedException('Invalid email or password.'));
+
+    expect(auditCreateMany).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    const line = String((warn.mock.calls as unknown[][])[0][0]);
+    expect(line).toContain(CLIENT.ip);
+    expect(line).toContain(CLIENT.userAgent);
+    expect(line).not.toContain('nobody@emarath.local');
+    expect(line).not.toContain('Typed-Secret-9');
+  });
+
+  // A refused sign-in on a real account must answer no slower than one on an unknown address
+  // (AC2), so the 401 never waits for its audit write.
+  it('answers a refused sign-in without waiting for its audit write', async () => {
+    const { service, auditCreateMany } = makeService(USER_ROW);
+    auditCreateMany.mockReturnValue(new Promise(() => undefined));
+
+    await expect(
+      service.login(dto({ password: 'wrong' }), CLIENT),
+    ).rejects.toThrow(UnauthorizedException);
+    expect(auditCreateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('still signs in when the LOGIN event cannot be written, and logs the failure', async () => {
+    const { service, auditCreateMany } = makeService(USER_ROW);
+    auditCreateMany.mockRejectedValue(new Error('audit table unavailable'));
+
+    await expect(service.login(dto(), CLIENT)).resolves.toMatchObject({
+      accessToken: 'signed.jwt.token',
+    });
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('LOGIN (auth.login) was not recorded'),
+    );
+  });
+
+  it('keeps the generic 401 when the LOGIN_FAILED event cannot be written', async () => {
+    const { service, auditCreateMany } = makeService(USER_ROW);
+    auditCreateMany.mockRejectedValue(new Error('audit table unavailable'));
+
+    await expect(
+      service.login(dto({ password: 'wrong' }), CLIENT),
+    ).rejects.toThrow(new UnauthorizedException('Invalid email or password.'));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('LOGIN_FAILED (auth.login) was not recorded'),
+    );
+  });
+
+  it('keeps at most 512 characters of a user agent', async () => {
+    const { service, auditCreateMany } = makeService(USER_ROW);
+
+    await service.login(dto(), { ip: CLIENT.ip, userAgent: 'x'.repeat(5000) });
+
+    expect(rowsOf(auditCreateMany)[0].metadata.userAgent).toBe('x'.repeat(512));
+  });
+
+  it('records the absence of an IP or browser as null rather than omitting it', async () => {
+    const { service, auditCreateMany } = makeService(USER_ROW);
+
+    await service.login(dto());
+
+    expect(rowsOf(auditCreateMany)[0].metadata).toEqual({
+      ip: null,
+      userAgent: null,
+    });
+  });
+
+  it('records a sign-out on the account whose session it ended', async () => {
+    const { service, revokeByRawToken, auditCreateMany } =
+      makeService(USER_ROW);
+    revokeByRawToken.mockResolvedValue(USER_ROW.id);
+
+    await service.logout('raw-refresh', CLIENT);
+
+    expect(rowsOf(auditCreateMany)).toEqual([
+      expect.objectContaining({
+        entityType: 'USER',
+        entityId: USER_ROW.id,
+        action: 'LOGOUT',
+        actorType: 'USER',
+        actorId: USER_ROW.id,
+        source: 'auth.logout',
+        metadata: CLIENT,
+      }),
+    ]);
+  });
+
+  it('records no sign-out when the token ended no live session', async () => {
+    const { service, revokeByRawToken, auditCreateMany } =
+      makeService(USER_ROW);
+    revokeByRawToken.mockResolvedValue(null);
+
+    await service.logout('already-ended', CLIENT);
+    await service.logout(undefined, CLIENT);
+
+    expect(auditCreateMany).not.toHaveBeenCalled();
+  });
+
+  it('still signs out when the LOGOUT event cannot be written', async () => {
+    const { service, revokeByRawToken, auditCreateMany } =
+      makeService(USER_ROW);
+    revokeByRawToken.mockResolvedValue(USER_ROW.id);
+    auditCreateMany.mockRejectedValue(new Error('audit table unavailable'));
+
+    await expect(
+      service.logout('raw-refresh', CLIENT),
+    ).resolves.toBeUndefined();
+    expect(revokeByRawToken).toHaveBeenCalledWith('raw-refresh');
   });
 });
 

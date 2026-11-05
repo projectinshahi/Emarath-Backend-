@@ -17,11 +17,49 @@ import {
   PASSWORD_RESET_DISABLED_MESSAGE,
 } from './mailer.service';
 import type { MailConfig } from '../config/mail.config';
-import { recordAuditEvents, userActor } from '../audit/audit-events';
+import {
+  AuditAction,
+  AuditActor,
+  AuditEventInput,
+  recordAfterEffect,
+  recordAuditEvents,
+  userActor,
+} from '../audit/audit-events';
 import { userEvent } from '../users/user-audit';
 
 /** bcrypt work factor for a stored password hash (matches the seed's rounds). */
 const BCRYPT_ROUNDS = 10;
+
+/** Where a sign-in or sign-out came from, as the request reports it (ADR-0100). */
+export interface AuthClient {
+  ip?: string;
+  userAgent?: string;
+}
+
+/** The longest user agent kept: the session's own column (`refresh_tokens.user_agent`). */
+const USER_AGENT_MAX = 512;
+
+/**
+ * A sign-in, a refused sign-in or a sign-out, recorded on the account concerned with where the
+ * request came from (ADR-0100). Nothing the caller typed is kept: no address, no password.
+ */
+function sessionEvent(
+  userId: string,
+  action: AuditAction,
+  actor: AuditActor,
+  source: string,
+  client: AuthClient,
+  extra: Prisma.InputJsonObject = {},
+): AuditEventInput {
+  return {
+    ...userEvent(userId, action, actor, source),
+    metadata: {
+      ip: client.ip ?? null,
+      userAgent: client.userAgent?.slice(0, USER_AGENT_MAX) ?? null,
+      ...extra,
+    },
+  };
+}
 
 /** The profile returned on login/refresh — never includes the password hash (AC5). */
 export interface PublicUser {
@@ -81,9 +119,10 @@ export class AuthService {
    * Verify credentials and start a session (AUTH-01.2 + AUTH-01.3 AC1): a valid login
    * issues both an access token and a refresh token, the latter starting a new family
    * (this device's session). Unknown email, wrong password and a disabled account all
-   * fail with the same generic 401 (AC2); the profile omits the hash (AC5).
+   * fail with the same generic 401 (AC2); the profile omits the hash (AC5). Both outcomes are
+   * recorded (ADR-0100).
    */
-  async login(dto: LoginDto, userAgent?: string): Promise<SessionResult> {
+  async login(dto: LoginDto, client: AuthClient = {}): Promise<SessionResult> {
     const select = {
       id: true,
       name: true,
@@ -113,6 +152,7 @@ export class AuthService {
     );
 
     if (!user || !user.isActive || !passwordMatches) {
+      this.recordRefusedLogin(user, passwordMatches, client);
       throw new UnauthorizedException('Invalid email or password.');
     }
 
@@ -124,14 +164,53 @@ export class AuthService {
     const refreshToken = await this.refreshTokens.issue(
       user.id,
       undefined,
-      userAgent,
+      client.userAgent,
     );
 
     // Roster activity columns (Settings > Users & Access). Stamped after the credentials
     // pass, so a failed attempt never advances either timestamp.
     await this.touchActivity(user.id, true);
+    // The session already exists, so a failure to record it is logged rather than turned into a
+    // refused sign-in.
+    await recordAfterEffect(
+      this.prisma,
+      this.logger,
+      sessionEvent(user.id, 'LOGIN', userActor(user), 'auth.login', client),
+    );
 
     return { accessToken, refreshToken, user: toPublicUser(user) };
+  }
+
+  /**
+   * Records a refused sign-in without changing what the caller sees or how long it waits (AC2).
+   * On a real account it is a LOGIN_FAILED event by an ANONYMOUS caller, written in the background
+   * so a known address answers no slower than an unknown one. An address that names no account has
+   * no record to hold an event, so only the server log notes it, with the caller and never the
+   * address (owner decision O8, 2026-11-05).
+   */
+  private recordRefusedLogin(
+    user: { id: string } | null,
+    passwordMatches: boolean,
+    client: AuthClient,
+  ): void {
+    if (!user) {
+      this.logger.warn(
+        `Sign-in refused for an unknown account (ip ${client.ip ?? 'unknown'}, user agent ${JSON.stringify(client.userAgent?.slice(0, USER_AGENT_MAX) ?? null)})`,
+      );
+      return;
+    }
+    void recordAfterEffect(
+      this.prisma,
+      this.logger,
+      sessionEvent(
+        user.id,
+        'LOGIN_FAILED',
+        { type: 'ANONYMOUS' },
+        'auth.login',
+        client,
+        { reason: passwordMatches ? 'ACCOUNT_INACTIVE' : 'INVALID_PASSWORD' },
+      ),
+    );
   }
 
   /**
@@ -170,10 +249,23 @@ export class AuthService {
    * End the session (AUTH-01.5 AC1): revoke the presented refresh token's family so it can
    * no longer refresh (AC4). Idempotent — an absent or unknown token is a no-op, so logout
    * never fails and may be called repeatedly. The controller clears the cookies (AC2/AC3).
+   * Only the call that actually ended a session records it (ADR-0100).
    */
-  async logout(rawToken?: string): Promise<void> {
-    if (rawToken) {
-      await this.refreshTokens.revokeByRawToken(rawToken);
+  async logout(rawToken?: string, client: AuthClient = {}): Promise<void> {
+    if (!rawToken) return;
+    const userId = await this.refreshTokens.revokeByRawToken(rawToken);
+    if (userId) {
+      await recordAfterEffect(
+        this.prisma,
+        this.logger,
+        sessionEvent(
+          userId,
+          'LOGOUT',
+          userActor({ id: userId }),
+          'auth.logout',
+          client,
+        ),
+      );
     }
   }
 

@@ -37,6 +37,13 @@ export const REASSIGN_ROLES: readonly UserRole[] = [
 ];
 
 /**
+ * Who may permanently delete a lead (single or bulk) or a follow-up: the administrator alone
+ * (client "CRM Users and Permissions" §4: "Delete rights are given to Admin only"; ADR-0100). Every
+ * other role archives a lead instead.
+ */
+export const RECORD_DELETE_ROLES: readonly UserRole[] = [UserRole.SUPERADMIN];
+
+/**
  * Who may move a lead from one pipeline to another (ADR-0093 B5): Change Pipeline, and an edit
  * that changes the Pipeline field. Creating a lead in a pipeline is not a move.
  */

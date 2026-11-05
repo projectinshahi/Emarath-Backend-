@@ -86,14 +86,23 @@ export type AuditAction =
   | 'MOVED'
   | 'COMPLETED'
   | 'EMAIL_SENT'
-  | 'EXPORTED';
+  | 'EXPORTED'
+  // Sign-ins and sign-outs (ADR-0100). Each is a USER event on the account concerned, with the
+  // caller's IP address and user agent in `metadata`.
+  | 'LOGIN'
+  | 'LOGIN_FAILED'
+  | 'LOGOUT';
 
 /**
  * Who made a change. A person is identified by user id. An automation or an integration
- * has no user; the event's `source` names it instead.
+ * has no user; the event's `source` names it instead. ANONYMOUS is a caller who has not signed
+ * in: a failed sign-in is recorded on the account it named, never as that account's own act.
  */
 export type AuditActor =
-  { type: 'USER'; id: string } | { type: 'SYSTEM' } | { type: 'INTEGRATION' };
+  | { type: 'USER'; id: string }
+  | { type: 'SYSTEM' }
+  | { type: 'INTEGRATION' }
+  | { type: 'ANONYMOUS' };
 
 export interface AuditEventInput {
   entityType: AuditEntityType;

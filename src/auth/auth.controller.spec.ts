@@ -40,9 +40,12 @@ function makeController() {
   };
 }
 
+const CLIENT = { ip: '203.0.113.7', userAgent: 'jest' };
+
 function fakeReq(cookies: Record<string, string> = {}): Request {
   return {
-    headers: { 'user-agent': 'jest' },
+    ip: CLIENT.ip,
+    headers: { 'user-agent': CLIENT.userAgent },
     cookies,
   } as unknown as Request;
 }
@@ -64,7 +67,7 @@ function fakeRes() {
 
 describe('AuthController (AUTH-01.2/01.3)', () => {
   it('login sets HttpOnly access + refresh cookies and returns only the profile', async () => {
-    const { controller } = makeController();
+    const { controller, login } = makeController();
     const { res, cookieByName } = fakeRes();
 
     const body = await controller.login(
@@ -73,6 +76,11 @@ describe('AuthController (AUTH-01.2/01.3)', () => {
       res,
     );
 
+    // The caller's address and browser reach the sign-in audit (ADR-0100).
+    expect(login).toHaveBeenCalledWith(
+      { email: 'admin@emarath.local', password: 'x' },
+      CLIENT,
+    );
     expect(body).toEqual({ user: SESSION.user });
     expect(JSON.stringify(body)).not.toContain('raw-refresh');
     expect(JSON.stringify(body)).not.toContain('access.jwt');
@@ -126,7 +134,7 @@ describe('AuthController.logout (AUTH-01.5)', () => {
       res,
     );
 
-    expect(logout).toHaveBeenCalledWith('raw-refresh');
+    expect(logout).toHaveBeenCalledWith('raw-refresh', CLIENT);
     expect(body).toEqual({ success: true });
 
     const access = clearedByName('access_token')!;
@@ -144,7 +152,7 @@ describe('AuthController.logout (AUTH-01.5)', () => {
     const body = await controller.logout(fakeReq(), res);
 
     expect(body).toEqual({ success: true });
-    expect(logout).toHaveBeenCalledWith(undefined);
+    expect(logout).toHaveBeenCalledWith(undefined, CLIENT);
     expect(clearedByName('access_token')).toBeDefined();
     expect(clearedByName('refresh_token')).toBeDefined();
   });

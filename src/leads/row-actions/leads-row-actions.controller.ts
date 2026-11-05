@@ -9,7 +9,11 @@ import {
 } from '@nestjs/common';
 import { LeadRowActionsService } from './leads-row-actions.service';
 import { Roles } from '../../auth/roles.decorator';
-import { PIPELINE_MOVE_ROLES, REASSIGN_ROLES } from '../../auth/role-groups';
+import {
+  PIPELINE_MOVE_ROLES,
+  REASSIGN_ROLES,
+  RECORD_DELETE_ROLES,
+} from '../../auth/role-groups';
 import { LeadListItem } from '../dto/lead-response.dto';
 import {
   AddLeadNoteResponse,
@@ -128,8 +132,9 @@ export class LeadRowActionsController {
     return this.service.unarchive(id);
   }
 
-  /** DELETE /api/leads/:id — permanently remove this lead (AC5). */
+  /** DELETE /api/leads/:id — permanently remove this lead (AC5); the administrator only. */
   @Delete(':id')
+  @Roles(...RECORD_DELETE_ROLES)
   @HttpCode(200)
   remove(@Param('id', ParseUUIDPipe) id: string): Promise<RowDeleteResponse> {
     return this.service.delete(id);

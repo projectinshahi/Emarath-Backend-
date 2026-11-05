@@ -12,7 +12,7 @@ import {
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
-import { AuthService, type PublicUser } from './auth.service';
+import { AuthService, type AuthClient, type PublicUser } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
@@ -22,6 +22,14 @@ import type { AppConfig } from '../config/configuration';
 
 const ACCESS_COOKIE = 'access_token';
 const REFRESH_COOKIE = 'refresh_token';
+
+/**
+ * Where a sign-in or sign-out came from, for its audit event (ADR-0100). `req.ip` is the client's
+ * address once `trust proxy` names the hosting proxy (ADR-0098), and the socket's otherwise.
+ */
+function clientOf(req: Request): AuthClient {
+  return { ip: req.ip, userAgent: req.headers['user-agent'] };
+}
 
 /**
  * Authentication routes (AUTH-01.2 login + AUTH-01.3 refresh). `@Public()` — these are
@@ -49,7 +57,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<{ user: PublicUser }> {
-    const session = await this.auth.login(dto, req.headers['user-agent']);
+    const session = await this.auth.login(dto, clientOf(req));
     this.setSessionCookies(res, session.accessToken, session.refreshToken);
     return { user: session.user };
   }
@@ -89,7 +97,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<{ success: true }> {
     const cookies = (req.cookies ?? {}) as Record<string, string | undefined>;
-    await this.auth.logout(cookies[REFRESH_COOKIE]);
+    await this.auth.logout(cookies[REFRESH_COOKIE], clientOf(req));
     this.clearSessionCookies(res);
     return { success: true };
   }

@@ -144,10 +144,14 @@ describe('RefreshTokenService (AUTH-01.3)', () => {
     expect(updateArgs.data.revokedAt).toBeInstanceOf(Date);
   });
 
-  it('revokeByRawToken() revokes the token’s family (AUTH-01.5 logout)', async () => {
+  it('revokeByRawToken() revokes the token’s family and names the user whose session it ended (AUTH-01.5 logout)', async () => {
     const { service, findUnique, updateMany } = makeService();
-    findUnique.mockResolvedValue({ id: 't', familyId: 'fam-3' });
-    await service.revokeByRawToken('raw');
+    findUnique.mockResolvedValue({
+      id: 't',
+      familyId: 'fam-3',
+      userId: 'user-3',
+    });
+    await expect(service.revokeByRawToken('raw')).resolves.toBe('user-3');
 
     const lookup = (findUnique.mock.calls as unknown[][])[0][0] as {
       where: { tokenHash: string };
@@ -159,16 +163,29 @@ describe('RefreshTokenService (AUTH-01.3)', () => {
     expect(args.where.familyId).toBe('fam-3');
   });
 
+  // A second or concurrent logout of the same session must not be recorded again (ADR-0100).
+  it('revokeByRawToken() names nobody when the family had nothing live left to end', async () => {
+    const { service, findUnique, updateMany } = makeService();
+    findUnique.mockResolvedValue({
+      id: 't',
+      familyId: 'fam-3',
+      userId: 'user-3',
+    });
+    updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.revokeByRawToken('raw')).resolves.toBeNull();
+  });
+
   it('revokeByRawToken() is a no-op for an unknown token (idempotent logout)', async () => {
     const { service, findUnique, updateMany } = makeService();
     findUnique.mockResolvedValue(null);
-    await expect(service.revokeByRawToken('gone')).resolves.toBeUndefined();
+    await expect(service.revokeByRawToken('gone')).resolves.toBeNull();
     expect(updateMany).not.toHaveBeenCalled();
   });
 
   it('revokeFamily() revokes every live token in the family', async () => {
     const { service, updateMany } = makeService();
-    await service.revokeFamily('fam-2');
+    updateMany.mockResolvedValue({ count: 2 });
+    await expect(service.revokeFamily('fam-2')).resolves.toBe(2);
     const args = (updateMany.mock.calls as unknown[][])[0][0] as {
       where: { familyId: string; revokedAt: null };
       data: { revokedAt: Date };

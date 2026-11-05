@@ -111,22 +111,27 @@ export class RefreshTokenService {
    * Revoke the presented token's whole family (AUTH-01.5 logout): the device session ends,
    * so no token in the lineage — including the one just rotated in — can refresh again
    * (AC4). Idempotent: an unknown token (already logged out, tampered, or none) is a no-op.
+   * Returns the session's user when this call ended it, and null when nothing was live — so a
+   * repeated or concurrent logout is recorded once (ADR-0100).
    */
-  async revokeByRawToken(rawToken: string): Promise<void> {
+  async revokeByRawToken(rawToken: string): Promise<string | null> {
     const row = await this.prisma.refreshToken.findUnique({
       where: { tokenHash: this.hash(rawToken) },
     });
-    if (row) {
-      await this.revokeFamily(row.familyId);
-    }
+    if (!row) return null;
+    return (await this.revokeFamily(row.familyId)) > 0 ? row.userId : null;
   }
 
-  /** Revoke every still-live token in a family (reuse response; logout reuses this in 01.5). */
-  async revokeFamily(familyId: string): Promise<void> {
-    await this.prisma.refreshToken.updateMany({
+  /**
+   * Revoke every still-live token in a family (reuse response; logout reuses this in 01.5), and
+   * return how many were.
+   */
+  async revokeFamily(familyId: string): Promise<number> {
+    const { count } = await this.prisma.refreshToken.updateMany({
       where: { familyId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+    return count;
   }
 
   /**

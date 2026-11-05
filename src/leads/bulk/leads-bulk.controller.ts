@@ -1,7 +1,7 @@
 import { Body, Controller, HttpCode, Post } from '@nestjs/common';
 import { LeadsBulkService } from './leads-bulk.service';
 import { Roles } from '../../auth/roles.decorator';
-import { REASSIGN_ROLES } from '../../auth/role-groups';
+import { REASSIGN_ROLES, RECORD_DELETE_ROLES } from '../../auth/role-groups';
 import {
   BulkActionResponse,
   BulkDeleteDto,
@@ -31,8 +31,12 @@ export class LeadsBulkController {
     return this.service.reassign(dto);
   }
 
-  /** POST /api/leads/bulk/delete — permanently delete the selected leads. */
+  /**
+   * POST /api/leads/bulk/delete — permanently delete the selected leads; the administrator only
+   * (ADR-0100), so no other role reaches the per-id checks.
+   */
   @Post('delete')
+  @Roles(...RECORD_DELETE_ROLES)
   @HttpCode(200)
   delete(@Body() dto: BulkDeleteDto): Promise<BulkActionResponse> {
     return this.service.delete(dto);

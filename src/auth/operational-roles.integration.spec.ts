@@ -136,6 +136,10 @@ const ADMIN_ONLY_ROUTES = new Set([
   'GET /api/lead-custom-fields/page',
   'PATCH /api/lead-custom-fields/:id',
   'DELETE /api/lead-custom-fields/:id',
+  // Client "CRM Users and Permissions" §4: "Delete rights are given to Admin only" (ADR-0100).
+  'DELETE /api/leads/:id',
+  'POST /api/leads/bulk/delete',
+  'DELETE /api/activities/:id',
 ]);
 const MANAGER_AND_ADMIN_ROUTES = new Set([
   'POST /api/leads/bulk/reassign',
@@ -313,6 +317,7 @@ describe('Operational roles across every route (ADR-0084)', () => {
       'GET /api/tag-access/me',
       'PUT /api/tag-access/teams',
       'GET /api/activities',
+      'DELETE /api/activities/:id',
       'GET /api/calls/log',
       'GET /api/reports/leads/by-ownership',
       'GET /api/dashboard/kpis',

@@ -18,16 +18,15 @@ const NOT_A_UUID = '/api/leads/not-a-uuid';
 describe('Permission check (e2e)', () => {
   /** An agent whose named role is sound but whose stored grants hold no leads.view. */
   const withoutLeadsView = (account: ReturnType<typeof stubLiveAccounts>) =>
-    account.mockResolvedValue({
-      id: E2E_USER_ID,
-      orgRole: {
+    account.mockResolvedValue([
+      {
         baseRole: UserRole.SALES_AGENT,
-        deletedAt: null,
+        roleDeletedAt: null,
         permissions: [
           grantToRow({ module: 'dashboard', actions: ['view'], scope: 'OWN' }),
         ],
       },
-    } as never);
+    ] as never);
 
   describe('enforcing', () => {
     let app: INestApplication<App>;
@@ -106,7 +105,9 @@ describe('Permission check (e2e)', () => {
       const token = await app
         .get(JwtService)
         .signAsync({ sub: E2E_USER_ID, role: UserRole.MIS, team: null });
-      account.mockResolvedValue({ id: E2E_USER_ID, orgRole: null } as never);
+      account.mockResolvedValue([
+        { baseRole: null, roleDeletedAt: null, permissions: [] },
+      ] as never);
       const response = await request(app.getHttpServer())
         .get(NOT_A_UUID)
         .set('Cookie', `access_token=${token}`);

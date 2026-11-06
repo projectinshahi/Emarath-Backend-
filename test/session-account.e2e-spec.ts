@@ -65,7 +65,7 @@ describe('Session account check (e2e)', () => {
     const cookie = await cookieFor(UserRole.ACCOUNTS_EXECUTIVE);
     await listRecords(cookie).expect(400);
 
-    account.mockResolvedValueOnce(null);
+    account.mockResolvedValueOnce([] as never);
     const refused = await listRecords(cookie).expect(401);
     expect(refused.body).toMatchObject({ message: 'Invalid session.' });
   });

@@ -15,7 +15,7 @@ import { UserRole } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   effectivePermissions,
-  ORG_ROLE_PERMISSIONS_SELECT,
+  RolePermissionRow,
 } from '../permissions/effective-permissions';
 
 const ACCESS_COOKIE = 'access_token';
@@ -26,6 +26,13 @@ interface AccessTokenPayload {
   sub?: string;
   role?: UserRole;
   team?: string | null;
+}
+
+/** The live account's named role and its grants; the role columns are null without a link. */
+interface SessionAccountRow {
+  baseRole: UserRole | null;
+  roleDeletedAt: Date | null;
+  permissions: RolePermissionRow[];
 }
 
 /**
@@ -95,23 +102,54 @@ export class JwtAuthGuard implements CanActivate {
     // or holds another role or team than it says. The client's next refresh re-reads the
     // account, so a changed role or team costs one silent renewal and a removed account ends
     // there. Never cached, so a deactivation applies from the next request; a database error
-    // propagates, so no request passes unverified. The same call brings the account's named role
-    // and its grants (B2A / ADR-0102), so a permission change also applies from the next request.
-    // Prisma resolves that nested select as two more statements (roles, role_permissions), so the
-    // check costs three round trips where it cost one.
-    const account = await this.prisma.user.findFirst({
-      where: { id: sub, role, team, isActive: true, deletedAt: null },
-      select: { id: true, orgRole: { select: ORG_ROLE_PERMISSIONS_SELECT } },
-    });
+    // propagates, so no request passes unverified. The same statement brings the account's named
+    // role, deleted or not, and that role's grants (B2A / ADR-0102), so a permission change also
+    // applies from the next request.
+    //
+    // SQL because Prisma 7.8 reads a nested select as one statement per relation (three round
+    // trips here), and its single-statement join is a preview flag that would change every
+    // relation load in the app. The filter is the one `user.findFirst` applied
+    // (`team: null` is IS NULL); the grant columns are ROLE_PERMISSION_SELECT's.
+    const [account] = await this.prisma.$queryRaw<SessionAccountRow[]>`
+      SELECT r.base_role::text AS "baseRole",
+             r.deleted_at AS "roleDeletedAt",
+             COALESCE(
+               (SELECT json_agg(json_build_object(
+                         'module', p.module,
+                         'canView', p.can_view,
+                         'canCreate', p.can_create,
+                         'canEdit', p.can_edit,
+                         'canDelete', p.can_delete,
+                         'canApprove', p.can_approve,
+                         'canExport', p.can_export,
+                         'scope', p.scope) ORDER BY p.module)
+                  FROM role_permissions p
+                 WHERE p.role_id = r.id),
+               '[]'::json) AS "permissions"
+        FROM users u
+        LEFT JOIN roles r ON r.id = u.role_id
+       WHERE u.id = ${sub}::uuid
+         AND u.role = ${role}::"UserRole"
+         AND u.team IS NOT DISTINCT FROM ${team}
+         AND u.is_active
+         AND u.deleted_at IS NULL`;
     if (!account) {
       throw new UnauthorizedException('Invalid session.');
     }
 
+    const orgRole =
+      account.baseRole === null
+        ? null
+        : {
+            baseRole: account.baseRole,
+            deletedAt: account.roleDeletedAt,
+            permissions: account.permissions,
+          };
     const user: CurrentUser = {
       id: sub,
       role,
       team,
-      permissions: effectivePermissions({ role, orgRole: account.orgRole }),
+      permissions: effectivePermissions({ role, orgRole }),
     };
     request.user = user;
     const store = authContext.getStore();

@@ -23,26 +23,28 @@ export type E2EAgent = ReturnType<typeof request.agent>;
 const E2E_USER_ID = '11111111-1111-1111-1111-111111111111';
 
 /**
- * Answers the guard's per-request account lookup (SEC-04) with a live account, whatever the
- * token names: there is no database here. Only the guard's call is answered, the one lookup that
- * filters on role, team and isActive together; every other `user.findFirst` reaches Prisma as
- * before, so no service is handed a user that does not exist. Returns the stub, so a spec can
- * make the account vanish or the lookup fail. The lookup's filter is covered by the guard's unit
- * spec and, against PostgreSQL, by the scratch validation.
+ * Answers the guard's per-request account lookup (SEC-04) with a live account and no role link,
+ * whatever the token names: there is no database here. Only the guard's statement is answered, the
+ * one raw query that joins the account to its named role; every other `$queryRaw` reaches Prisma
+ * as before. Returns the stub, so a spec can make the account vanish (`[]`), give it a linked
+ * role's grants, or make the lookup fail. The lookup's filter is covered by the guard's unit spec
+ * and, against PostgreSQL, by the scratch validation.
  */
 export function stubLiveAccounts(moduleRef: TestingModule) {
-  const users = moduleRef.get(PrismaService).user;
-  const findFirst = users.findFirst.bind(users) as (
-    args?: object,
+  const prisma = moduleRef.get(PrismaService);
+  const queryRaw = prisma.$queryRaw.bind(prisma) as (
+    query: TemplateStringsArray,
+    ...values: unknown[]
   ) => Promise<unknown>;
-  return jest.spyOn(users, 'findFirst').mockImplementation(((args?: {
-    where?: Record<string, unknown>;
-  }) => {
-    const where = args?.where ?? {};
-    return 'role' in where && 'team' in where && where.isActive === true
-      ? Promise.resolve({ id: E2E_USER_ID })
-      : findFirst(args);
-  }) as never);
+  return jest
+    .spyOn(prisma, '$queryRaw')
+    .mockImplementation(((query: TemplateStringsArray, ...values: unknown[]) =>
+      Array.isArray(query) &&
+      query.join('').includes('LEFT JOIN roles r ON r.id = u.role_id')
+        ? Promise.resolve([
+            { baseRole: null, roleDeletedAt: null, permissions: [] },
+          ])
+        : queryRaw(query, ...values)) as never);
 }
 
 /**

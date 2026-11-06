@@ -277,7 +277,10 @@ describe('auth config', () => {
     };
     const signOptions = { issuer: 'emarath-api', audience: 'emarath-app' };
     const liveAccount = {
-      user: { findFirst: () => Promise.resolve({ id: claims.sub }) },
+      $queryRaw: () =>
+        Promise.resolve([
+          { baseRole: null, roleDeletedAt: null, permissions: [] },
+        ]),
     } as unknown as PrismaService;
     const guard = new JwtAuthGuard(
       hosted,

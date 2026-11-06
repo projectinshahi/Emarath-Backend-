@@ -7,6 +7,7 @@ import type {
   RevenueOverviewResponse,
 } from './dto/revenue-response.dto';
 import { RevenueReportService } from './revenue.service';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The Revenue Report's HTTP surface (ADR-0099 decision 15). Like every other report, no
@@ -18,18 +19,21 @@ export class RevenueController {
   constructor(private readonly revenue: RevenueReportService) {}
 
   /** GET /api/reports/revenue — KPIs, target, trend, and revenue by source and by pipeline. */
+  @RequirePermission('reports', 'view')
   @Get()
   overview(@Query() query: RevenueQueryDto): Promise<RevenueOverviewResponse> {
     return this.revenue.overview(query);
   }
 
   /** GET /api/reports/revenue/deals — one sorted, grouped page of the Data Grid. */
+  @RequirePermission('reports', 'view')
   @Get('deals')
   deals(@Query() query: RevenueQueryDto): Promise<RevenueDealsResponse> {
     return this.revenue.deals(query);
   }
 
   /** GET /api/reports/revenue/export — the report and its deals as a PDF download. */
+  @RequirePermission('reports', 'export')
   @Get('export')
   @AuditedExport('reports.revenue.export')
   export(

@@ -41,6 +41,7 @@ const ROLE_LABELS: Record<UserRole, string> = {
   LOGISTICS_EXECUTIVE: 'Logistics Executive',
   ACCOUNTS_EXECUTIVE: 'Accounts Executive',
   QC: 'QC',
+  MIS: 'MIS',
 };
 
 const COLLATOR = new Intl.Collator('en', {

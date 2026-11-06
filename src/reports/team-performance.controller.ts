@@ -5,6 +5,7 @@ import {
   TeamPerformanceQueryDto,
   TeamPerformanceResponse,
 } from './dto/team-performance.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * Team Performance (Teams v1), under `/api/reports/team-performance`. Like every other report, no
@@ -17,6 +18,7 @@ export class TeamPerformanceController {
   constructor(private readonly teamPerformance: TeamPerformanceService) {}
 
   /** GET /api/reports/team-performance — teams and BDEs compared over the filtered leads. */
+  @RequirePermission('reports', 'view')
   @Get()
   report(
     @Query() query: TeamPerformanceQueryDto,
@@ -25,6 +27,7 @@ export class TeamPerformanceController {
   }
 
   /** GET /api/reports/team-performance/filter-options — the teams, managers and BDEs offered. */
+  @RequirePermission('reports', 'view')
   @Get('filter-options')
   filterOptions(): Promise<TeamPerformanceFilterOptions> {
     return this.teamPerformance.filterOptions();

@@ -13,6 +13,10 @@ import { IS_PUBLIC_KEY } from './public.decorator';
 import type { CurrentUser } from './current-user';
 import { UserRole } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  effectivePermissions,
+  ORG_ROLE_PERMISSIONS_SELECT,
+} from '../permissions/effective-permissions';
 
 const ACCESS_COOKIE = 'access_token';
 const JWT_ISSUER = 'emarath-api';
@@ -91,16 +95,24 @@ export class JwtAuthGuard implements CanActivate {
     // or holds another role or team than it says. The client's next refresh re-reads the
     // account, so a changed role or team costs one silent renewal and a removed account ends
     // there. Never cached, so a deactivation applies from the next request; a database error
-    // propagates, so no request passes unverified.
+    // propagates, so no request passes unverified. The same call brings the account's named role
+    // and its grants (B2A / ADR-0102), so a permission change also applies from the next request.
+    // Prisma resolves that nested select as two more statements (roles, role_permissions), so the
+    // check costs three round trips where it cost one.
     const account = await this.prisma.user.findFirst({
       where: { id: sub, role, team, isActive: true, deletedAt: null },
-      select: { id: true },
+      select: { id: true, orgRole: { select: ORG_ROLE_PERMISSIONS_SELECT } },
     });
     if (!account) {
       throw new UnauthorizedException('Invalid session.');
     }
 
-    const user: CurrentUser = { id: sub, role, team };
+    const user: CurrentUser = {
+      id: sub,
+      role,
+      team,
+      permissions: effectivePermissions({ role, orgRole: account.orgRole }),
+    };
     request.user = user;
     const store = authContext.getStore();
     if (store) {

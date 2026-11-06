@@ -1,7 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import { Prisma, UserRole } from '../generated/prisma/client';
 import { CurrentUser } from '../auth/current-user';
-import { isOperationalRole, PIPELINE_MOVE_ROLES } from '../auth/role-groups';
+import { hasSalesAccess, PIPELINE_MOVE_ROLES } from '../auth/role-groups';
 import type { PermissionType, PipelineAccessMode } from './dto/pipeline.dto';
 
 const SPECIFIC: PipelineAccessMode = 'SPECIFIC';
@@ -51,7 +51,7 @@ export async function withPipelineAccess<T extends CurrentUser>(
   client: Pick<Prisma.TransactionClient, 'pipeline'>,
   user: T,
 ): Promise<T> {
-  if (user.role === UserRole.SUPERADMIN || isOperationalRole(user.role)) {
+  if (user.role === UserRole.SUPERADMIN || !hasSalesAccess(user.role)) {
     return user;
   }
   return { ...user, deniedPipelines: await deniedPipelines(client, user.id) };

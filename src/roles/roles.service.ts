@@ -8,6 +8,7 @@ import {
 import { Prisma, UserRole } from '../generated/prisma/client';
 import { CurrentUserService } from '../auth/current-user';
 import { PrismaService } from '../prisma/prisma.service';
+import { resetRolePermissions } from '../permissions/role-permissions';
 import {
   AuditActor,
   AuditEventInput,
@@ -139,10 +140,19 @@ export class RolesService {
         },
         select: { id: true, name: true, baseRole: true, parentId: true },
       });
+      // A new role starts with its base role's grants (ADR-0102), the access its members get today.
+      const granted = await resetRolePermissions(
+        tx,
+        row.id,
+        row.baseRole,
+        userActor(actor),
+        'roles.create',
+      );
       await recordAuditEvents(tx, [
         roleEvent(row.id, 'CREATED', userActor(actor), 'roles.create', {
           after: roleState(row),
         }),
+        ...(granted ? [granted] : []),
       ]);
       return row;
     });
@@ -213,6 +223,18 @@ export class RolesService {
           roleState(before),
           roleState(after),
         );
+        // A custom role re-pointed while nobody holds it takes its new base role's grants
+        // (ADR-0102), so the next member assigned gets exactly that base role's access.
+        if (dto.baseRole !== undefined && dto.baseRole !== before.baseRole) {
+          const regranted = await resetRolePermissions(
+            tx,
+            id,
+            dto.baseRole,
+            actor,
+            'roles.update',
+          );
+          if (regranted) events.push(regranted);
+        }
         if (events.length > 0) await recordAuditEvents(tx, events);
         return null;
       },

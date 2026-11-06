@@ -4,6 +4,7 @@ import { TodaysFollowUpsReportService } from './todays-follow-ups.service';
 import { TodaysFollowUpsQueryDto } from './dto/todays-follow-ups-query.dto';
 import { TodaysFollowUpsListResponse } from './dto/todays-follow-ups-response.dto';
 import { AuditedExport } from '../audit/audited-export';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The Today's Follow Ups report's HTTP surface (RPT-03.1). Thin by design: the DTO validates the
@@ -16,6 +17,7 @@ export class TodaysFollowUpsController {
   constructor(private readonly today: TodaysFollowUpsReportService) {}
 
   /** GET /api/reports/follow-ups/today — one scoped page of the follow-ups due today. */
+  @RequirePermission('reports', 'view')
   @Get()
   list(
     @Query() query: TodaysFollowUpsQueryDto,
@@ -24,6 +26,7 @@ export class TodaysFollowUpsController {
   }
 
   /** GET /api/reports/follow-ups/today/export — the same scoped set as a CSV download. */
+  @RequirePermission('reports', 'export')
   @Get('export')
   @AuditedExport('reports.todays-follow-ups.export')
   export(

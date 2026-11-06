@@ -23,6 +23,7 @@ import {
   ListLeadFormsQueryDto,
   SaveLeadFormDto,
 } from './dto/lead-form.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * Configured lead forms (Settings > Data & Schema Management > Form Customization,
@@ -43,6 +44,7 @@ export class LeadFormsController {
   ) {}
 
   /** GET /api/lead-forms — the Settings list: searched and paged. */
+  @RequirePermission('system-settings', 'view')
   @Get()
   page(@Query() query: ListLeadFormsQueryDto): Promise<LeadFormPage> {
     return this.service.page(query);
@@ -52,6 +54,7 @@ export class LeadFormsController {
    * GET /api/lead-forms/default — the arrangement the New Lead drawer renders.
    * Open to every sales role: a form cannot honour a configuration it may not read.
    */
+  @RequirePermission('leads', 'view')
   @Get('default')
   @Roles(...SALES_MODULE_ROLES)
   default(): Promise<LeadFormItem | null> {
@@ -59,18 +62,21 @@ export class LeadFormsController {
   }
 
   /** GET /api/lead-forms/fields — every field a form may arrange. */
+  @RequirePermission('system-settings', 'view')
   @Get('fields')
   fields(): Promise<AvailableFormField[]> {
     return this.service.availableFields();
   }
 
   /** GET /api/lead-forms/:id — one form's complete configuration. */
+  @RequirePermission('system-settings', 'view')
   @Get(':id')
   byId(@Param('id', ParseUUIDPipe) id: string): Promise<LeadFormItem> {
     return this.service.byId(id);
   }
 
   /** POST /api/lead-forms — create a form. */
+  @RequirePermission('system-settings', 'create')
   @Post()
   async create(@Body() dto: SaveLeadFormDto): Promise<LeadFormItem> {
     const actor = await this.currentUser.resolve();
@@ -84,6 +90,7 @@ export class LeadFormsController {
   }
 
   /** PATCH /api/lead-forms/:id — update the existing form, never a copy of it. */
+  @RequirePermission('system-settings', 'edit')
   @Patch(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -93,6 +100,7 @@ export class LeadFormsController {
   }
 
   /** DELETE /api/lead-forms/:id — soft-delete a form that is neither default nor in use. */
+  @RequirePermission('system-settings', 'delete')
   @Delete(':id')
   @HttpCode(200)
   async remove(

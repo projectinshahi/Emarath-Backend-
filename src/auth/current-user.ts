@@ -1,4 +1,5 @@
 import { UserRole } from '../generated/prisma/client';
+import type { EffectivePermissions } from '../permissions/effective-permissions';
 
 /**
  * The identity every request is authorised against.
@@ -19,12 +20,17 @@ import { UserRole } from '../generated/prisma/client';
  * request. Absent means none is closed, which is true of the admin and of every caller while
  * all pipelines are All users, so code that builds a CurrentUser for anyone else (a follow-up
  * assignee) must attach them with `withPipelineAccess`.
+ *
+ * `permissions` are the caller's module permissions (B2A / ADR-0102), read with the account on
+ * each request by JwtAuthGuard, never from the token. Absent on a CurrentUser built for anyone
+ * else; PermissionsGuard treats that as holding none.
  */
 export interface CurrentUser {
   id: string;
   role: UserRole;
   team?: string | null;
   deniedPipelines?: readonly string[];
+  permissions?: EffectivePermissions;
 }
 
 /**

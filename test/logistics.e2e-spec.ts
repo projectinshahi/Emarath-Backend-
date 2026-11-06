@@ -247,7 +247,8 @@ describe('Logistics write routes (e2e)', () => {
     would refuse "summary" as an id. Every role is a reader — Accounts too, its order scope
     narrowing it to Delivered orders.
   */
-  it.each(Object.values(UserRole))(
+  // MIS holds nothing until its permissions are approved (ADR-0102).
+  it.each(Object.values(UserRole).filter((role) => role !== UserRole.MIS))(
     'GET /summary as %s reaches the counts route, not :id',
     async (role) => {
       const response = await read(role, `/summary?search=${'a'.repeat(201)}`);
@@ -262,7 +263,7 @@ describe('Logistics write routes (e2e)', () => {
     The delivery schedule sits beside `:id` too, and is told apart the same way. Every role is
     admitted.
   */
-  it.each(Object.values(UserRole))(
+  it.each(Object.values(UserRole).filter((role) => role !== UserRole.MIS))(
     'GET /delivery-schedule as %s reaches the schedule route, not :id',
     async (role) => {
       const response = await read(
@@ -273,6 +274,17 @@ describe('Logistics write routes (e2e)', () => {
       expect(JSON.stringify(response.body)).toContain(
         'search must be at most 200 characters',
       );
+    },
+  );
+
+  it.each(['/summary', '/delivery-schedule'])(
+    'refuses MIS (403) on GET %s',
+    async (path) => {
+      const response = await read(
+        UserRole.MIS,
+        `${path}?search=${'a'.repeat(201)}`,
+      );
+      expect(response.status).toBe(403);
     },
   );
 

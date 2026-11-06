@@ -17,6 +17,7 @@ import {
   RoleNode,
   UpdateRoleDto,
 } from './dto/role.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * Settings → Users & Access → Roles & Permissions (ADR-0056), under `/api/roles`.
@@ -33,18 +34,21 @@ export class RolesController {
   constructor(private readonly service: RolesService) {}
 
   /** GET /api/roles — the whole hierarchy, shallowest level first. */
+  @RequirePermission('user-management', 'view')
   @Get()
   list(): Promise<RoleNode[]> {
     return this.service.list();
   }
 
   /** POST /api/roles — add a root role, or a child of `parentId`. */
+  @RequirePermission('user-management', 'create')
   @Post()
   create(@Body() dto: CreateRoleDto): Promise<RoleNode> {
     return this.service.create(dto);
   }
 
   /** PATCH /api/roles/:id — rename, re-point at another base role, or re-parent. */
+  @RequirePermission('user-management', 'edit')
   @Patch(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -59,6 +63,7 @@ export class RolesController {
    * Returns the whole tree rather than the moved row: one reorder renumbers every
    * sibling, so a single-row response would leave the client's copy stale.
    */
+  @RequirePermission('user-management', 'edit')
   @Patch(':id/move')
   move(
     @Param('id', ParseUUIDPipe) id: string,
@@ -68,6 +73,7 @@ export class RolesController {
   }
 
   /** DELETE /api/roles/:id — refused while the role has children or assigned members. */
+  @RequirePermission('user-management', 'delete')
   @Delete(':id')
   remove(@Param('id', ParseUUIDPipe) id: string): Promise<{ id: string }> {
     return this.service.remove(id);

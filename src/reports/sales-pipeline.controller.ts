@@ -4,6 +4,7 @@ import { AuditedExport } from '../audit/audited-export';
 import { SalesPipelineQueryDto } from './dto/sales-pipeline-query.dto';
 import { SalesPipelineResponse } from './dto/sales-pipeline-response.dto';
 import { SalesPipelineReportService } from './sales-pipeline.service';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * Sales Pipeline Analysis' HTTP surface (ADR-0099). Like every other report, no `@Roles()`: the
@@ -15,6 +16,7 @@ export class SalesPipelineController {
   constructor(private readonly salesPipeline: SalesPipelineReportService) {}
 
   /** GET /api/reports/sales-pipeline — the open pipeline, Won, this month's revenue and coverage. */
+  @RequirePermission('reports', 'view')
   @Get()
   report(
     @Query() query: SalesPipelineQueryDto,
@@ -23,6 +25,7 @@ export class SalesPipelineController {
   }
 
   /** GET /api/reports/sales-pipeline/export — the same report as a PDF download. */
+  @RequirePermission('reports', 'export')
   @Get('export')
   @AuditedExport('reports.sales-pipeline.export')
   export(

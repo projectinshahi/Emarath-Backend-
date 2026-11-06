@@ -7,6 +7,7 @@ import {
   NoActivitySummaryResponse,
 } from './dto/no-activity-response.dto';
 import { AuditedExport } from '../audit/audited-export';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The Reports module's HTTP surface (RPT-02.1). Thin by design: the DTO validates the
@@ -18,12 +19,14 @@ export class ReportsController {
   constructor(private readonly noActivity: NoActivityReportService) {}
 
   /** GET /api/reports/leads/no-activity — one scoped page of affected leads (detailed). */
+  @RequirePermission('reports', 'view')
   @Get()
   list(@Query() query: NoActivityQueryDto): Promise<NoActivityListResponse> {
     return this.noActivity.listDetailed(query);
   }
 
   /** GET /api/reports/leads/no-activity/summary — affected-lead counts per assignee. */
+  @RequirePermission('reports', 'view')
   @Get('summary')
   summary(
     @Query() query: NoActivityQueryDto,
@@ -32,6 +35,7 @@ export class ReportsController {
   }
 
   /** GET /api/reports/leads/no-activity/export — the same scoped set as a CSV download. */
+  @RequirePermission('reports', 'export')
   @Get('export')
   @AuditedExport('reports.no-activity.export')
   export(

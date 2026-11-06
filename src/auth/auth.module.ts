@@ -13,6 +13,11 @@ import { RefreshTokenService } from './refresh-token.service';
 import { PasswordResetService } from './password-reset.service';
 import { MailerService, createMailer } from './mailer.service';
 import type { AuthConfig } from '../config/auth.config';
+import {
+  PERMISSION_GUARD_ENFORCEMENT,
+  PERMISSION_GUARD_MODE,
+  PermissionsGuard,
+} from '../permissions/permissions.guard';
 
 /**
  * Owns "who is asking", login and session refresh.
@@ -64,10 +69,13 @@ import type { AuthConfig } from '../config/auth.config';
     },
     { provide: CurrentUserService, useClass: JwtCurrentUserService },
     // Order matters: JwtAuthGuard authenticates and sets request.user, then RolesGuard
-    // authorises against @Roles() metadata (AUTH-02.2). Global guards run in the order
-    // they are registered here.
+    // authorises against @Roles() metadata (AUTH-02.2), then PermissionsGuard checks the route's
+    // module permission (B2A / ADR-0102), so it can only narrow what the role rules allow. Global
+    // guards run in the order they are registered here.
+    { provide: PERMISSION_GUARD_MODE, useValue: PERMISSION_GUARD_ENFORCEMENT },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
+    { provide: APP_GUARD, useClass: PermissionsGuard },
   ],
   // MailerService is exported (AuthModule is @Global) so outreach features reuse the one
   // configured transport — the Lead Email composer (ADR-0032) injects it, no second mailer.

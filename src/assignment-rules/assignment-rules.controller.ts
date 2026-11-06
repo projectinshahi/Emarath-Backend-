@@ -20,6 +20,7 @@ import {
   ListAssignmentRulesQueryDto,
   UpdateAssignmentRuleDto,
 } from './dto/assignment-rule.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * Settings → Assignment → Assignment Rules, under `/api/assignment-rules`.
@@ -39,6 +40,7 @@ export class AssignmentRulesController {
   ) {}
 
   /** GET /api/assignment-rules — one page, searched and filtered server-side. */
+  @RequirePermission('system-settings', 'view')
   @Get()
   list(
     @Query() query: ListAssignmentRulesQueryDto,
@@ -47,12 +49,14 @@ export class AssignmentRulesController {
   }
 
   /** GET /api/assignment-rules/:id — one rule with its groups, in order. */
+  @RequirePermission('system-settings', 'view')
   @Get(':id')
   byId(@Param('id', ParseUUIDPipe) id: string): Promise<AssignmentRuleRow> {
     return this.service.byId(id);
   }
 
   /** POST /api/assignment-rules — the author comes from the session, never the body. */
+  @RequirePermission('system-settings', 'create')
   @Post()
   async create(
     @Body() dto: CreateAssignmentRuleDto,
@@ -62,6 +66,7 @@ export class AssignmentRulesController {
   }
 
   /** PATCH /api/assignment-rules/:id — edits the rule in place. */
+  @RequirePermission('system-settings', 'edit')
   @Patch(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -71,6 +76,7 @@ export class AssignmentRulesController {
   }
 
   /** DELETE /api/assignment-rules/:id — soft delete. */
+  @RequirePermission('system-settings', 'delete')
   @Delete(':id')
   remove(@Param('id', ParseUUIDPipe) id: string): Promise<{ id: string }> {
     return this.service.remove(id);

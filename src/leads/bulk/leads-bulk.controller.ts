@@ -7,6 +7,7 @@ import {
   BulkDeleteDto,
   BulkReassignDto,
 } from './dto/bulk-actions.dto';
+import { RequirePermission } from '../../permissions/require-permission.decorator';
 
 /**
  * Bulk actions over selected leads (LEAD-09.1), under `/api/leads/bulk`.
@@ -24,6 +25,7 @@ export class LeadsBulkController {
    * Reassignment is a managers-and-admins tool (AUTH-02.2); other roles are 403'd here,
    * matching the hidden UI control.
    */
+  @RequirePermission('leads', 'edit')
   @Post('reassign')
   @Roles(...REASSIGN_ROLES)
   @HttpCode(200)
@@ -35,6 +37,7 @@ export class LeadsBulkController {
    * POST /api/leads/bulk/delete — permanently delete the selected leads; the administrator only
    * (ADR-0100), so no other role reaches the per-id checks.
    */
+  @RequirePermission('leads', 'delete')
   @Post('delete')
   @Roles(...RECORD_DELETE_ROLES)
   @HttpCode(200)

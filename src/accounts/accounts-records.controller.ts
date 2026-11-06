@@ -24,6 +24,7 @@ import {
   ListAccountsRecordsDto,
   MovePaymentStatusDto,
 } from './dto/accounts-record.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The Accounts API (ADR-0096). Permissions are enforced here, not in the UI (`accounts-roles.ts`):
@@ -38,6 +39,7 @@ import {
 export class AccountsRecordsController {
   constructor(private readonly records: AccountsRecordsService) {}
 
+  @RequirePermission('payments', 'view')
   @Get()
   @Roles(...ACCOUNTS_READ_ROLES)
   list(
@@ -47,6 +49,7 @@ export class AccountsRecordsController {
   }
 
   /** The count per payment status. Declared before `:id`, which would otherwise take it. */
+  @RequirePermission('payments', 'view')
   @Get('summary')
   @Roles(...ACCOUNTS_READ_ROLES)
   summary(
@@ -56,18 +59,21 @@ export class AccountsRecordsController {
   }
 
   /** The payment method and courier values the filter offers. Before `:id`. */
+  @RequirePermission('payments', 'view')
   @Get('filter-options')
   @Roles(...ACCOUNTS_READ_ROLES)
   filterOptions(): Promise<AccountsRecordFilterOptions> {
     return this.records.filterOptions();
   }
 
+  @RequirePermission('payments', 'view')
   @Get(':id')
   @Roles(...ACCOUNTS_READ_ROLES)
   get(@Param('id', ParseUUIDPipe) id: string): Promise<AccountsRecordResponse> {
     return this.records.get(id);
   }
 
+  @RequirePermission('payments', 'edit')
   @Post(':id/status')
   @Roles(...ACCOUNTS_MOVE_ROLES)
   move(
@@ -77,6 +83,7 @@ export class AccountsRecordsController {
     return this.records.move(id, dto);
   }
 
+  @RequirePermission('payments', 'edit')
   @Post(':id/correction')
   @Roles(...ACCOUNTS_CORRECTION_ROLES)
   correct(

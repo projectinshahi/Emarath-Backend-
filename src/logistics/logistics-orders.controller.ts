@@ -35,6 +35,7 @@ import {
   SetDeliveryDateDto,
   UpdateLogisticsOrderDto,
 } from './dto/logistics-order.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The Logistics order API (ADR-0085), with the permissions of the client clarification of
@@ -56,6 +57,7 @@ import {
 export class LogisticsOrdersController {
   constructor(private readonly orders: LogisticsOrdersService) {}
 
+  @RequirePermission('orders', 'view')
   @Get()
   @Roles(...LOGISTICS_READ_ROLES)
   list(
@@ -68,6 +70,7 @@ export class LogisticsOrdersController {
    * The queue's counts per status, country and city. Declared before `:id`, which would
    * otherwise take it.
    */
+  @RequirePermission('orders', 'view')
   @Get('summary')
   @Roles(...LOGISTICS_READ_ROLES)
   summary(
@@ -80,6 +83,7 @@ export class LogisticsOrdersController {
    * The delivery schedule: counts per delivery bucket and per day for the coming two weeks, under
    * every filter but the delivery date's own. Before `:id`.
    */
+  @RequirePermission('orders', 'view')
   @Get('delivery-schedule')
   @Roles(...LOGISTICS_READ_ROLES)
   deliverySchedule(
@@ -89,6 +93,7 @@ export class LogisticsOrdersController {
   }
 
   /** The country and city values the filter offers — the caller's scope only. Before `:id`. */
+  @RequirePermission('orders', 'view')
   @Get('filter-options')
   @Roles(...LOGISTICS_READ_ROLES)
   filterOptions(): Promise<LogisticsOrderFilterOptions> {
@@ -100,6 +105,7 @@ export class LogisticsOrdersController {
    * the roles that dispatch only (`EXPORT_ROLES`). The service forces QC Verified; the export is
    * recorded once the file has streamed. Before `:id`.
    */
+  @RequirePermission('data-import-export', 'export')
   @Get('export')
   @Roles(...EXPORT_ROLES)
   @AuditedExport('logistics.orders.export')
@@ -110,12 +116,14 @@ export class LogisticsOrdersController {
     return this.orders.exportCsv(query, res);
   }
 
+  @RequirePermission('orders', 'view')
   @Get(':id')
   @Roles(...LOGISTICS_READ_ROLES)
   get(@Param('id', ParseUUIDPipe) id: string): Promise<LogisticsOrderResponse> {
     return this.orders.get(id);
   }
 
+  @RequirePermission('qc', 'approve')
   @Post(':id/qc-verify')
   @Roles(...ACTION_ROLES.QC_VERIFY)
   qcVerify(
@@ -125,6 +133,7 @@ export class LogisticsOrdersController {
     return this.orders.qcVerify(id, dto);
   }
 
+  @RequirePermission('qc', 'approve')
   @Post(':id/qc-reject')
   @Roles(...ACTION_ROLES.QC_REJECT)
   qcReject(
@@ -134,6 +143,7 @@ export class LogisticsOrdersController {
     return this.orders.qcReject(id, dto);
   }
 
+  @RequirePermission('orders', 'edit')
   @Post(':id/resubmit')
   @Roles(...ACTION_ROLES.RESUBMIT)
   resubmit(
@@ -143,6 +153,7 @@ export class LogisticsOrdersController {
     return this.orders.resubmit(id, dto);
   }
 
+  @RequirePermission('dispatch', 'create')
   @Post(':id/dispatch')
   @Roles(...ACTION_ROLES.DISPATCH)
   dispatch(
@@ -152,6 +163,7 @@ export class LogisticsOrdersController {
     return this.orders.dispatch(id, dto);
   }
 
+  @RequirePermission('dispatch', 'edit')
   @Post(':id/deliver')
   @Roles(...ACTION_ROLES.DELIVER)
   deliver(
@@ -160,6 +172,7 @@ export class LogisticsOrdersController {
     return this.orders.deliver(id);
   }
 
+  @RequirePermission('dispatch', 'edit')
   @Post(':id/cancel')
   @Roles(...ACTION_ROLES.CANCEL)
   cancel(
@@ -169,6 +182,7 @@ export class LogisticsOrdersController {
     return this.orders.cancel(id, dto);
   }
 
+  @RequirePermission('dispatch', 'edit')
   @Post(':id/rto')
   @Roles(...ACTION_ROLES.RTO)
   rto(
@@ -179,6 +193,7 @@ export class LogisticsOrdersController {
   }
 
   /** The Logistics Manager's correction of a QC-verified order's data (Q5). */
+  @RequirePermission('orders', 'edit')
   @Patch(':id')
   @Roles(...ACTION_ROLES.EDIT)
   edit(
@@ -189,6 +204,7 @@ export class LogisticsOrdersController {
   }
 
   /** The Logistics Manager's correction of the AWB after dispatch (Q9). */
+  @RequirePermission('dispatch', 'edit')
   @Patch(':id/awb')
   @Roles(...ACTION_ROLES.CORRECT_AWB)
   correctAwb(
@@ -199,6 +215,7 @@ export class LogisticsOrdersController {
   }
 
   /** Sales sets or changes the requested delivery date before QC verifies the order (Phase 2D). */
+  @RequirePermission('orders', 'edit')
   @Patch(':id/delivery-date')
   @Roles(...ACTION_ROLES.SET_DELIVERY_DATE)
   setDeliveryDate(
@@ -209,6 +226,7 @@ export class LogisticsOrdersController {
   }
 
   /** The Logistics team corrects the delivery date once QC has verified the order, with a reason. */
+  @RequirePermission('dispatch', 'edit')
   @Patch(':id/delivery-date-correction')
   @Roles(...ACTION_ROLES.CORRECT_DELIVERY_DATE)
   correctDeliveryDate(

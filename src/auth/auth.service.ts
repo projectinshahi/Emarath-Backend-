@@ -26,6 +26,11 @@ import {
   userActor,
 } from '../audit/audit-events';
 import { userEvent } from '../users/user-audit';
+import {
+  EffectivePermissions,
+  effectivePermissions,
+  ORG_ROLE_PERMISSIONS_SELECT,
+} from '../permissions/effective-permissions';
 
 /** bcrypt work factor for a stored password hash (matches the seed's rounds). */
 const BCRYPT_ROUNDS = 10;
@@ -61,12 +66,17 @@ function sessionEvent(
   };
 }
 
-/** The profile returned on login/refresh — never includes the password hash (AC5). */
+/**
+ * The profile returned on login/refresh — never includes the password hash (AC5). `permissions`
+ * (B2A / ADR-0102) lets the frontend present what the account may do; the server re-reads them on
+ * every request and never accepts them back.
+ */
 export interface PublicUser {
   id: string;
   name: string;
   email: string;
   role: UserRole;
+  permissions: EffectivePermissions;
 }
 
 /** A started or renewed session: an access token, a refresh token, and the profile. */
@@ -178,7 +188,16 @@ export class AuthService {
       sessionEvent(user.id, 'LOGIN', userActor(user), 'auth.login', client),
     );
 
-    return { accessToken, refreshToken, user: toPublicUser(user) };
+    // Read only once the password has passed, so a refused sign-in costs what it did before (AC2).
+    const account = await this.prisma.user.findUniqueOrThrow({
+      where: { id: user.id },
+      select: { orgRole: { select: ORG_ROLE_PERMISSIONS_SELECT } },
+    });
+    return {
+      accessToken,
+      refreshToken,
+      user: toPublicUser(user, account.orgRole),
+    };
   }
 
   /**
@@ -224,7 +243,14 @@ export class AuthService {
 
     const user = await this.prisma.user.findFirst({
       where: { id: verified.userId, deletedAt: null, isActive: true },
-      select: { id: true, name: true, email: true, role: true, team: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        team: true,
+        orgRole: { select: ORG_ROLE_PERMISSIONS_SELECT },
+      },
     });
     if (!user) {
       await this.refreshTokens.revokeFamily(verified.familyId);
@@ -242,7 +268,11 @@ export class AuthService {
     // new login, so `lastLoginAt` is left alone.
     await this.touchActivity(user.id, false);
 
-    return { accessToken, refreshToken, user: toPublicUser(user) };
+    return {
+      accessToken,
+      refreshToken,
+      user: toPublicUser(user, user.orgRole),
+    };
   }
 
   /**
@@ -395,6 +425,15 @@ export class AuthService {
   }
 }
 
-function toPublicUser(user: PublicUser): PublicUser {
-  return { id: user.id, name: user.name, email: user.email, role: user.role };
+function toPublicUser(
+  user: Omit<PublicUser, 'permissions'>,
+  orgRole: Parameters<typeof effectivePermissions>[0]['orgRole'],
+): PublicUser {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    permissions: effectivePermissions({ role: user.role, orgRole }),
+  };
 }

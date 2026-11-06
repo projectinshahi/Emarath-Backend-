@@ -7,6 +7,7 @@ import {
 } from './dto/lead-first-response-response.dto';
 import { LeadFirstResponseService } from './lead-first-response.service';
 import { AuditedExport } from '../audit/audited-export';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The Lead First Response report's read API (RPT-02.9). Every route is role-scoped by the
@@ -18,6 +19,7 @@ export class LeadFirstResponseController {
   constructor(private readonly firstResponse: LeadFirstResponseService) {}
 
   /** GET /api/reports/leads/first-response — one page of the Lead Records table. */
+  @RequirePermission('reports', 'view')
   @Get()
   list(
     @Query() query: LeadFirstResponseQueryDto,
@@ -26,6 +28,7 @@ export class LeadFirstResponseController {
   }
 
   /** GET /api/reports/leads/first-response/summary — the metric cards and tab counts. */
+  @RequirePermission('reports', 'view')
   @Get('summary')
   summary(
     @Query() query: LeadFirstResponseQueryDto,
@@ -34,6 +37,7 @@ export class LeadFirstResponseController {
   }
 
   /** GET /api/reports/leads/first-response/export — the scoped rows as a CSV download. */
+  @RequirePermission('reports', 'export')
   @Get('export')
   @AuditedExport('reports.lead-first-response.export')
   export(

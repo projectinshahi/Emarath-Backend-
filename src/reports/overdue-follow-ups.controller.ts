@@ -8,6 +8,7 @@ import {
   OverdueFollowUpsSummaryResponse,
 } from './dto/overdue-follow-ups-response.dto';
 import { AuditedExport } from '../audit/audited-export';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The Overdue Follow Ups report's HTTP surface (RPT-03.2). Thin by design: the DTO validates the
@@ -20,6 +21,7 @@ export class OverdueFollowUpsController {
   constructor(private readonly overdue: OverdueFollowUpsReportService) {}
 
   /** GET /api/reports/follow-ups/overdue — one scoped page of overdue follow-ups (detailed). */
+  @RequirePermission('reports', 'view')
   @Get()
   list(
     @Query() query: OverdueFollowUpsQueryDto,
@@ -28,6 +30,7 @@ export class OverdueFollowUpsController {
   }
 
   /** GET /api/reports/follow-ups/overdue/summary — overdue counts per assignee. */
+  @RequirePermission('reports', 'view')
   @Get('summary')
   summary(
     @Query() query: OverdueFollowUpsQueryDto,
@@ -36,12 +39,14 @@ export class OverdueFollowUpsController {
   }
 
   /** GET /api/reports/follow-ups/overdue/filter-options — the team values the filter offers. */
+  @RequirePermission('reports', 'view')
   @Get('filter-options')
   filterOptions(): Promise<OverdueFollowUpsFilterOptions> {
     return this.overdue.filterOptions();
   }
 
   /** GET /api/reports/follow-ups/overdue/export — the same scoped set as a CSV download. */
+  @RequirePermission('reports', 'export')
   @Get('export')
   @AuditedExport('reports.overdue-follow-ups.export')
   export(

@@ -14,6 +14,7 @@ import {
   SavedFilterResponse,
   UpdateSavedFilterDto,
 } from './dto/saved-filter.dto';
+import { SelfService } from '../permissions/require-permission.decorator';
 
 /**
  * The caller's saved filter presets (ADR-0052), under `/api/saved-filters`.
@@ -27,18 +28,21 @@ export class SavedFiltersController {
   constructor(private readonly service: SavedFiltersService) {}
 
   /** GET /api/saved-filters — the caller's own presets. */
+  @SelfService()
   @Get()
   list(): Promise<SavedFilterResponse[]> {
     return this.service.list();
   }
 
   /** POST /api/saved-filters — "Save & Filter": store the current conditions. */
+  @SelfService()
   @Post()
   create(@Body() dto: CreateSavedFilterDto): Promise<SavedFilterResponse> {
     return this.service.create(dto.name, dto.conditions);
   }
 
   /** PATCH /api/saved-filters/:id — "Update & Filter": overwrite the selected preset. */
+  @SelfService()
   @Patch(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -51,6 +55,7 @@ export class SavedFiltersController {
   }
 
   /** DELETE /api/saved-filters/:id — remove one of the caller's own presets. */
+  @SelfService()
   @Delete(':id')
   remove(@Param('id', ParseUUIDPipe) id: string): Promise<{ id: string }> {
     return this.service.remove(id);

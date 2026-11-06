@@ -7,6 +7,7 @@ import {
 } from './dto/lead-aging-response.dto';
 import { LeadAgingReportService } from './lead-aging.service';
 import { AuditedExport } from '../audit/audited-export';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The Lead Aging & Stale Leads report's read API (RPT-02.8). Every route is role-scoped by
@@ -18,12 +19,14 @@ export class LeadAgingController {
   constructor(private readonly leadAging: LeadAgingReportService) {}
 
   /** GET /api/reports/leads/aging — one page of the Lead Aging Details table. */
+  @RequirePermission('reports', 'view')
   @Get()
   list(@Query() query: LeadAgingQueryDto): Promise<LeadAgingListResponse> {
     return this.leadAging.listDetailed(query);
   }
 
   /** GET /api/reports/leads/aging/summary — the metric cards and the agent breakdown. */
+  @RequirePermission('reports', 'view')
   @Get('summary')
   summary(
     @Query() query: LeadAgingQueryDto,
@@ -32,6 +35,7 @@ export class LeadAgingController {
   }
 
   /** GET /api/reports/leads/aging/export — the scoped rows as a CSV download. */
+  @RequirePermission('reports', 'export')
   @Get('export')
   @AuditedExport('reports.lead-aging.export')
   export(

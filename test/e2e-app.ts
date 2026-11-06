@@ -11,6 +11,10 @@ import { rejectForeignOrigins } from '../src/auth/origin-check.middleware';
 import type { AppConfig } from '../src/config/configuration';
 import { UserRole } from '../src/generated/prisma/client';
 import { PrismaService } from '../src/prisma/prisma.service';
+import {
+  PERMISSION_GUARD_MODE,
+  PermissionGuardMode,
+} from '../src/permissions/permissions.guard';
 
 /** A supertest agent that carries the session cookie on every request it makes. */
 export type E2EAgent = ReturnType<typeof request.agent>;
@@ -60,14 +64,18 @@ export function stubLiveAccounts(moduleRef: TestingModule) {
  */
 export async function createE2EApp(
   role: UserRole = UserRole.SUPERADMIN,
+  // The permission check runs observing only, as shipped, unless a spec asks to enforce (ADR-0102).
+  permissionMode?: PermissionGuardMode,
 ): Promise<{
   app: INestApplication<App>;
   api: E2EAgent;
   account: ReturnType<typeof stubLiveAccounts>;
 }> {
-  const moduleRef = await Test.createTestingModule({
-    imports: [AppModule],
-  }).compile();
+  const builder = Test.createTestingModule({ imports: [AppModule] });
+  if (permissionMode) {
+    builder.overrideProvider(PERMISSION_GUARD_MODE).useValue(permissionMode);
+  }
+  const moduleRef = await builder.compile();
   const account = stubLiveAccounts(moduleRef);
 
   const app: INestApplication<App> = moduleRef.createNestApplication();

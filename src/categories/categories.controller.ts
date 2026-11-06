@@ -17,6 +17,7 @@ import {
   MoveCategoryDto,
   UpdateCategoryDto,
 } from './dto/category.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The Category catalogue, under `/api/categories`.
@@ -34,18 +35,21 @@ export class CategoriesController {
   constructor(private readonly service: CategoriesService) {}
 
   /** GET /api/categories — the whole catalogue, in tree order. */
+  @RequirePermission('system-settings', 'view')
   @Get()
   list(): Promise<CategoryNode[]> {
     return this.service.list();
   }
 
   /** POST /api/categories — add a root category, or a child when `parentId` is sent. */
+  @RequirePermission('system-settings', 'create')
   @Post()
   create(@Body() dto: CreateCategoryDto): Promise<CategoryNode> {
     return this.service.create(dto);
   }
 
   /** PATCH /api/categories/:id — rename, change status, or re-parent. */
+  @RequirePermission('system-settings', 'edit')
   @Patch(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -55,6 +59,7 @@ export class CategoriesController {
   }
 
   /** PATCH /api/categories/:id/move — drag/drop landing; returns the whole tree. */
+  @RequirePermission('system-settings', 'edit')
   @Patch(':id/move')
   move(
     @Param('id', ParseUUIDPipe) id: string,
@@ -64,6 +69,7 @@ export class CategoriesController {
   }
 
   /** DELETE /api/categories/:id — refused while it has children or leads. */
+  @RequirePermission('system-settings', 'delete')
   @Delete(':id')
   remove(@Param('id', ParseUUIDPipe) id: string): Promise<{ id: string }> {
     return this.service.remove(id);

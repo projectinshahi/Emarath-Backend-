@@ -16,6 +16,7 @@ import {
   PipelineNode,
   UpdatePipelineDto,
 } from './dto/pipeline.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The sales pipeline catalogue, under `/api/pipelines`.
@@ -30,12 +31,14 @@ export class PipelinesController {
   constructor(private readonly service: PipelinesService) {}
 
   /** GET /api/pipelines — the catalogue with lead counts, author and default flag. */
+  @RequirePermission('system-settings', 'view')
   @Get()
   list(): Promise<PipelineNode[]> {
     return this.service.list();
   }
 
   /** POST /api/pipelines — add a pipeline. */
+  @RequirePermission('system-settings', 'create')
   @Post()
   create(@Body() dto: CreatePipelineDto): Promise<PipelineNode> {
     return this.service.create(dto);
@@ -46,12 +49,14 @@ export class PipelinesController {
    * catalogue, because the previous default changed too. Declared before `:id` so the
    * static segment is never captured as an update.
    */
+  @RequirePermission('system-settings', 'edit')
   @Patch(':id/default')
   setDefault(@Param('id', ParseUUIDPipe) id: string): Promise<PipelineNode[]> {
     return this.service.setDefault(id);
   }
 
   /** PATCH /api/pipelines/:id — rename and/or re-code; a rename cascades. */
+  @RequirePermission('system-settings', 'edit')
   @Patch(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -61,6 +66,7 @@ export class PipelinesController {
   }
 
   /** DELETE /api/pipelines/:id — refused while it holds leads, or while it is default. */
+  @RequirePermission('system-settings', 'delete')
   @Delete(':id')
   remove(@Param('id', ParseUUIDPipe) id: string): Promise<{ id: string }> {
     return this.service.remove(id);

@@ -4,6 +4,7 @@ import { ConvertedLeadsReportService } from './converted-leads.service';
 import { ConvertedLeadsQueryDto } from './dto/converted-leads-query.dto';
 import { ConvertedLeadsListResponse } from './dto/converted-leads-response.dto';
 import { AuditedExport } from '../audit/audited-export';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The Converted Leads report's HTTP surface (RPT-02.6). Thin by design: the DTO validates the
@@ -15,6 +16,7 @@ export class ConvertedLeadsController {
   constructor(private readonly convertedLeads: ConvertedLeadsReportService) {}
 
   /** GET /api/reports/leads/converted — one scoped page of converted leads (detailed). */
+  @RequirePermission('reports', 'view')
   @Get()
   list(
     @Query() query: ConvertedLeadsQueryDto,
@@ -23,6 +25,7 @@ export class ConvertedLeadsController {
   }
 
   /** GET /api/reports/leads/converted/export — the same scoped set as a CSV download. */
+  @RequirePermission('reports', 'export')
   @Get('export')
   @AuditedExport('reports.converted-leads.export')
   export(

@@ -8,6 +8,11 @@ import { authContext } from './auth-context';
 import type { CurrentUser } from './current-user';
 import { UserRole } from '../generated/prisma/client';
 import type { PrismaService } from '../prisma/prisma.service';
+import {
+  effectivePermissions,
+  grantToRow,
+  ORG_ROLE_PERMISSIONS_SELECT,
+} from '../permissions/effective-permissions';
 
 const USER_ID = '0b8a4c56-3d1e-4f2a-9b7c-5e6d7f8a9b0c';
 const MANAGER_ID = '7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f';
@@ -99,17 +104,16 @@ describe('JwtAuthGuard (AUTH-01.4)', () => {
       return authContext.getStore()?.user;
     });
 
-    // A token without a team claim (pre-AUTH-02.1) resolves team to null.
-    expect(request.user).toEqual({
+    // A token without a team claim (pre-AUTH-02.1) resolves team to null. An account with no
+    // role link holds its internal role's default permissions (B2A / ADR-0102).
+    const expected = {
       id: USER_ID,
       role: UserRole.SALES_AGENT,
       team: null,
-    });
-    expect(storeUser).toEqual({
-      id: USER_ID,
-      role: UserRole.SALES_AGENT,
-      team: null,
-    });
+      permissions: effectivePermissions({ role: UserRole.SALES_AGENT }),
+    };
+    expect(request.user).toEqual(expected);
+    expect(storeUser).toEqual(expected);
     expect(verifyAsync).toHaveBeenCalledWith('good', {
       issuer: 'emarath-api',
       audience: 'emarath-app',
@@ -136,6 +140,34 @@ describe('JwtAuthGuard (AUTH-01.4)', () => {
       id: MANAGER_ID,
       role: UserRole.SALES_MANAGER,
       team: 'Sales',
+      permissions: effectivePermissions({ role: UserRole.SALES_MANAGER }),
+    });
+  });
+
+  it("attaches the linked role's stored grants, read in the same account lookup (B2A)", async () => {
+    const stored = [
+      grantToRow({ module: 'leads', actions: ['view'], scope: 'TEAM' }),
+    ];
+    const findFirst = jest.fn().mockResolvedValue({
+      id: MANAGER_ID,
+      orgRole: {
+        baseRole: UserRole.SALES_MANAGER,
+        deletedAt: null,
+        permissions: stored,
+      },
+    });
+    const verify = jest.fn().mockResolvedValue({
+      sub: MANAGER_ID,
+      role: UserRole.SALES_MANAGER,
+      team: 'Sales',
+    });
+    const { guard } = makeGuard({ isPublic: false, verify, findFirst });
+    const { context, request } = ctx({ access_token: 'good' });
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(findFirst).toHaveBeenCalledTimes(1);
+    expect(request.user?.permissions).toEqual({
+      leads: { actions: ['view'], scope: 'TEAM' },
     });
   });
 
@@ -170,7 +202,7 @@ describe('JwtAuthGuard (AUTH-01.4)', () => {
           isActive: true,
           deletedAt: null,
         },
-        select: { id: true },
+        select: { id: true, orgRole: { select: ORG_ROLE_PERMISSIONS_SELECT } },
       });
     });
 

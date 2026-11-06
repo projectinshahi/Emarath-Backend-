@@ -10,6 +10,7 @@ import {
 import { LeadTagsService } from './leads-tags.service';
 import { LeadListItem } from '../dto/lead-response.dto';
 import { AddLeadTagDto } from './dto/lead-tag.dto';
+import { RequirePermission } from '../../permissions/require-permission.decorator';
 
 /**
  * Per-lead tag routes (LEAD-12.1), under `/api/leads/:id/tags`.
@@ -24,6 +25,7 @@ export class LeadTagsController {
   constructor(private readonly service: LeadTagsService) {}
 
   /** POST /api/leads/:id/tags — apply an existing tag to this lead (AC1). */
+  @RequirePermission('leads', 'edit')
   @Post(':id/tags')
   @HttpCode(200)
   add(
@@ -34,6 +36,7 @@ export class LeadTagsController {
   }
 
   /** DELETE /api/leads/:id/tags/:tagId — remove one tag from this lead (AC2). */
+  @RequirePermission('leads', 'edit')
   @Delete(':id/tags/:tagId')
   @HttpCode(200)
   remove(

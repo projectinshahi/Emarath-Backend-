@@ -4,6 +4,7 @@ import { UpcomingFollowUpsReportService } from './upcoming-follow-ups.service';
 import { UpcomingFollowUpsQueryDto } from './dto/upcoming-follow-ups-query.dto';
 import { UpcomingFollowUpsListResponse } from './dto/upcoming-follow-ups-response.dto';
 import { AuditedExport } from '../audit/audited-export';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The Upcoming Follow Ups report's HTTP surface (RPT-03.3). Thin by design: the DTO validates the
@@ -16,6 +17,7 @@ export class UpcomingFollowUpsController {
 
   /** GET /api/reports/follow-ups/upcoming — one scoped page of the follow-ups due
    * from tomorrow onward. */
+  @RequirePermission('reports', 'view')
   @Get()
   list(
     @Query() query: UpcomingFollowUpsQueryDto,
@@ -24,6 +26,7 @@ export class UpcomingFollowUpsController {
   }
 
   /** GET /api/reports/follow-ups/upcoming/export — the same scoped set as a CSV download. */
+  @RequirePermission('reports', 'export')
   @Get('export')
   @AuditedExport('reports.upcoming-follow-ups.export')
   export(

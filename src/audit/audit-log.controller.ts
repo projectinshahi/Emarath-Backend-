@@ -7,6 +7,7 @@ import {
   AuditLogListResponse,
   ListAuditLogDto,
 } from './dto/audit-log.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * Settings → Users & Access → Audit Log (AUD-02). Super Admin only, on every route, enforced by
@@ -18,11 +19,13 @@ import {
 export class AuditLogController {
   constructor(private readonly log: AuditLogService) {}
 
+  @RequirePermission('audit-logs', 'view')
   @Get()
   list(@Query() query: ListAuditLogDto): Promise<AuditLogListResponse> {
     return this.log.list(query);
   }
 
+  @RequirePermission('audit-logs', 'view')
   @Get('filter-options')
   filterOptions(): Promise<AuditLogFilterOptions> {
     return this.log.filterOptions();

@@ -13,6 +13,7 @@ import {
   IntegrationResponse,
   UpdateIntegrationDto,
 } from './dto/integration.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The integration library API (INT-01.1), under `/api/integrations`.
@@ -28,12 +29,14 @@ export class IntegrationsController {
   constructor(private readonly service: IntegrationsService) {}
 
   /** GET /api/integrations — the whole library in grid order. */
+  @RequirePermission('system-settings', 'view')
   @Get()
   list(): Promise<IntegrationResponse[]> {
     return this.service.list();
   }
 
   /** PATCH /api/integrations/:id — enable or disable one integration. */
+  @RequirePermission('system-settings', 'edit')
   @Patch(':id')
   @Roles(UserRole.SUPERADMIN)
   update(

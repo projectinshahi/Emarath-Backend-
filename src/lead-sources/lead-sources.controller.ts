@@ -16,6 +16,7 @@ import {
   LeadSourceNode,
   UpdateLeadSourceDto,
 } from './dto/lead-source.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The lead source catalogue, under `/api/lead-sources`.
@@ -33,18 +34,21 @@ export class LeadSourcesController {
   constructor(private readonly service: LeadSourcesService) {}
 
   /** GET /api/lead-sources — the whole catalogue, in name order. */
+  @RequirePermission('system-settings', 'view')
   @Get()
   list(): Promise<LeadSourceNode[]> {
     return this.service.list();
   }
 
   /** POST /api/lead-sources — add a source, attributed to the caller. */
+  @RequirePermission('system-settings', 'create')
   @Post()
   create(@Body() dto: CreateLeadSourceDto): Promise<LeadSourceNode> {
     return this.service.create(dto);
   }
 
   /** PATCH /api/lead-sources/:id — rename (cascading to leads) and/or change status. */
+  @RequirePermission('system-settings', 'edit')
   @Patch(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -54,6 +58,7 @@ export class LeadSourcesController {
   }
 
   /** DELETE /api/lead-sources/:id — refused while any lead carries the source. */
+  @RequirePermission('system-settings', 'delete')
   @Delete(':id')
   remove(@Param('id', ParseUUIDPipe) id: string): Promise<{ id: string }> {
     return this.service.remove(id);

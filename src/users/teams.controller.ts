@@ -8,6 +8,7 @@ import {
   RenameTeamDto,
   TeamsOverview,
 } from './dto/team.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * Teams (Settings → Users & Access → Teams, Teams v1), under `/api/teams`. Super Admin only, like
@@ -21,18 +22,21 @@ export class TeamsController {
   constructor(private readonly service: TeamsService) {}
 
   /** GET /api/teams — every live team, and the accounts the screen places in them. */
+  @RequirePermission('user-management', 'view')
   @Get()
   overview(): Promise<TeamsOverview> {
     return this.service.overview();
   }
 
   /** POST /api/teams — a new team with its first members. */
+  @RequirePermission('user-management', 'create')
   @Post()
   create(@Body() dto: CreateTeamDto): Promise<TeamsOverview> {
     return this.service.create(dto);
   }
 
   /** POST /api/teams/rename — a new name for a team, its members and its tag permissions. */
+  @RequirePermission('user-management', 'edit')
   @Post('rename')
   @HttpCode(200)
   rename(@Body() dto: RenameTeamDto): Promise<TeamsOverview> {
@@ -40,6 +44,7 @@ export class TeamsController {
   }
 
   /** POST /api/teams/assign — move people into a team, or out of theirs (`team: null`). */
+  @RequirePermission('user-management', 'edit')
   @Post('assign')
   @HttpCode(200)
   assign(@Body() dto: AssignTeamDto): Promise<TeamsOverview> {

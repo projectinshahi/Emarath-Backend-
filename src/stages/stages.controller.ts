@@ -19,6 +19,7 @@ import {
   StageResponse,
   UpdateStageDto,
 } from './dto/stage.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * Stage management (KAN-05.1), under `/api/stages` — the only write path for the stage
@@ -35,12 +36,14 @@ export class StagesController {
   constructor(private readonly service: StagesService) {}
 
   /** GET /api/stages?pipeline=… — a pipeline's stages in order (AC4). */
+  @RequirePermission('leads', 'view')
   @Get()
   list(@Query() query: StageListQueryDto): Promise<StageResponse[]> {
     return this.service.list(query.pipeline);
   }
 
   /** POST /api/stages — add a stage (AC1). */
+  @RequirePermission('system-settings', 'create')
   @Post()
   @Roles(UserRole.SUPERADMIN, UserRole.SALES_MANAGER)
   create(@Body() dto: CreateStageDto): Promise<StageResponse> {
@@ -48,6 +51,7 @@ export class StagesController {
   }
 
   /** PATCH /api/stages/reorder — persist a new stage order (AC3). */
+  @RequirePermission('system-settings', 'edit')
   @Patch('reorder')
   @Roles(UserRole.SUPERADMIN, UserRole.SALES_MANAGER)
   reorder(@Body() dto: ReorderStagesDto): Promise<StageResponse[]> {
@@ -55,6 +59,7 @@ export class StagesController {
   }
 
   /** PATCH /api/stages/:id — rename and/or recolour a stage (AC2). */
+  @RequirePermission('system-settings', 'edit')
   @Patch(':id')
   @Roles(UserRole.SUPERADMIN, UserRole.SALES_MANAGER)
   update(
@@ -65,6 +70,7 @@ export class StagesController {
   }
 
   /** DELETE /api/stages/:id — remove a stage, if no lead sits in it (AC5). */
+  @RequirePermission('system-settings', 'delete')
   @Delete(':id')
   @Roles(UserRole.SUPERADMIN, UserRole.SALES_MANAGER)
   remove(@Param('id', ParseUUIDPipe) id: string): Promise<{ id: string }> {

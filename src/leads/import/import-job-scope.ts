@@ -1,6 +1,6 @@
 import { Prisma, UserRole } from '../../generated/prisma/client';
 import { CurrentUser } from '../../auth/current-user';
-import { isOperationalRole } from '../../auth/role-groups';
+import { hasSalesAccess } from '../../auth/role-groups';
 import { openPipelinesWhere } from '../../pipelines/pipeline-access';
 
 /**
@@ -36,8 +36,9 @@ export function importJobScopeWhere(
       : { ...visible, ...openPipelinesWhere(user), createdById: user.id };
   }
 
-  // Operational roles hold no sales access (ADR-0084): no import matches.
-  if (isOperationalRole(user.role)) {
+  // Operational roles hold no sales access (ADR-0084), nor does MIS yet (ADR-0102): no import
+  // matches.
+  if (!hasSalesAccess(user.role)) {
     return { ...visible, id: { in: [] } };
   }
 

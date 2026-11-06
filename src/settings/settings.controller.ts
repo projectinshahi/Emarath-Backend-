@@ -62,6 +62,7 @@ import {
   UpdateApplicationGeneralDto,
   UpdateDashboardSettingsDto,
 } from './dto/application-controls.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * App-global Settings, under `/api/settings`.
@@ -82,12 +83,14 @@ export class SettingsController {
   ) {}
 
   /** GET /api/settings/organization/general — the saved payload, or the defaults. */
+  @RequirePermission('system-settings', 'view')
   @Get('organization/general')
   getOrganizationGeneral(): Promise<OrganizationGeneralSettings> {
     return this.service.getOrganizationGeneral();
   }
 
   /** PUT /api/settings/organization/general — replaces the payload; returns what was stored. */
+  @RequirePermission('system-settings', 'edit')
   @Put('organization/general')
   saveOrganizationGeneral(
     @Body() dto: UpdateOrganizationGeneralDto,
@@ -96,12 +99,14 @@ export class SettingsController {
   }
 
   /** GET /api/settings/organization/company-details — the saved payload, or a blank record. */
+  @RequirePermission('system-settings', 'view')
   @Get('organization/company-details')
   getOrganizationCompany(): Promise<OrganizationCompanyDetails> {
     return this.service.getOrganizationCompany();
   }
 
   /** PUT /api/settings/organization/company-details — replaces the payload; returns what was stored. */
+  @RequirePermission('system-settings', 'edit')
   @Put('organization/company-details')
   saveOrganizationCompany(
     @Body() dto: UpdateOrganizationCompanyDto,
@@ -110,6 +115,7 @@ export class SettingsController {
   }
 
   /** GET /api/settings/organization/host-mapping — the mapped domains, newest last. */
+  @RequirePermission('system-settings', 'view')
   @Get('organization/host-mapping')
   getOrganizationHostMapping(): Promise<OrganizationHostMapping> {
     return this.service.getOrganizationHostMapping();
@@ -119,6 +125,7 @@ export class SettingsController {
    * POST /api/settings/organization/host-mapping/domains — adds one domain and returns
    * the whole list, so one Save is one request and the screen redraws from the response.
    */
+  @RequirePermission('system-settings', 'create')
   @Post('organization/host-mapping/domains')
   addHostDomain(
     @Body() dto: CreateHostDomainDto,
@@ -127,6 +134,7 @@ export class SettingsController {
   }
 
   /** DELETE /api/settings/organization/host-mapping/domains/:id — returns what is left. */
+  @RequirePermission('system-settings', 'delete')
   @Delete('organization/host-mapping/domains/:id')
   deleteHostDomain(
     @Param('id', ParseUUIDPipe) id: string,
@@ -135,12 +143,14 @@ export class SettingsController {
   }
 
   /** GET /api/settings/communication/alerts — the saved switch, or its default. */
+  @RequirePermission('system-settings', 'view')
   @Get('communication/alerts')
   getCommunicationAlerts(): Promise<CommunicationAlertsSettings> {
     return this.service.getCommunicationAlerts();
   }
 
   /** PUT /api/settings/communication/alerts — replaces it; returns what was stored. */
+  @RequirePermission('system-settings', 'edit')
   @Put('communication/alerts')
   saveCommunicationAlerts(
     @Body() dto: UpdateCommunicationAlertsDto,
@@ -149,12 +159,14 @@ export class SettingsController {
   }
 
   /** GET /api/settings/assignment/general — the saved payload, or the defaults. */
+  @RequirePermission('system-settings', 'view')
   @Get('assignment/general')
   getAssignmentGeneral(): Promise<AssignmentGeneralSettings> {
     return this.service.getAssignmentGeneral();
   }
 
   /** PUT /api/settings/assignment/general — replaces it; returns what was stored. */
+  @RequirePermission('system-settings', 'edit')
   @Put('assignment/general')
   saveAssignmentGeneral(
     @Body() dto: UpdateAssignmentGeneralDto,
@@ -163,12 +175,14 @@ export class SettingsController {
   }
 
   /** GET /api/settings/call-tracking/general — the saved payload, or the defaults. */
+  @RequirePermission('system-settings', 'view')
   @Get('call-tracking/general')
   getCallTrackingGeneral(): Promise<CallTrackingGeneralSettings> {
     return this.service.getCallTrackingGeneral();
   }
 
   /** PUT /api/settings/call-tracking/general — replaces it; returns what was stored. */
+  @RequirePermission('system-settings', 'edit')
   @Put('call-tracking/general')
   saveCallTrackingGeneral(
     @Body() dto: UpdateCallTrackingGeneralDto,
@@ -177,6 +191,7 @@ export class SettingsController {
   }
 
   /** GET /api/settings/call-tracking/call-statuses — all six, in the reference's order. */
+  @RequirePermission('system-settings', 'view')
   @Get('call-tracking/call-statuses')
   getCallStatuses(): Promise<CallStatusRow[]> {
     return this.service.getCallStatuses();
@@ -186,6 +201,7 @@ export class SettingsController {
    * PATCH /api/settings/call-tracking/call-statuses/:providerStatus — renames one
    * label. The provider status is a path segment precisely because it is not editable.
    */
+  @RequirePermission('system-settings', 'edit')
   @Patch('call-tracking/call-statuses/:providerStatus')
   saveCallStatus(
     @Param('providerStatus') providerStatus: string,
@@ -195,12 +211,14 @@ export class SettingsController {
   }
 
   /** GET /api/settings/activity-reminders/general — the saved payload, or the defaults. */
+  @RequirePermission('system-settings', 'view')
   @Get('activity-reminders/general')
   getActivityGeneral(): Promise<ActivityGeneralSettings> {
     return this.service.getActivityGeneral();
   }
 
   /** PUT /api/settings/activity-reminders/general — replaces the payload. */
+  @RequirePermission('system-settings', 'edit')
   @Put('activity-reminders/general')
   saveActivityGeneral(
     @Body() dto: UpdateActivityGeneralDto,
@@ -209,12 +227,14 @@ export class SettingsController {
   }
 
   /** GET /api/settings/activity-reminders/follow-up-types — the configured types. */
+  @RequirePermission('system-settings', 'view')
   @Get('activity-reminders/follow-up-types')
   getFollowUpTypes(): Promise<FollowUpType[]> {
     return this.service.getFollowUpTypes();
   }
 
   /** POST /api/settings/activity-reminders/follow-up-types — adds one; returns the list. */
+  @RequirePermission('system-settings', 'create')
   @Post('activity-reminders/follow-up-types')
   async createFollowUpType(
     @Body() dto: SaveFollowUpTypeDto,
@@ -224,6 +244,7 @@ export class SettingsController {
   }
 
   /** PATCH /api/settings/activity-reminders/follow-up-types/:id — edits one. */
+  @RequirePermission('system-settings', 'edit')
   @Patch('activity-reminders/follow-up-types/:id')
   updateFollowUpType(
     @Param('id', ParseUUIDPipe) id: string,
@@ -233,6 +254,7 @@ export class SettingsController {
   }
 
   /** DELETE /api/settings/activity-reminders/follow-up-types/:id — removes one. */
+  @RequirePermission('system-settings', 'delete')
   @Delete('activity-reminders/follow-up-types/:id')
   deleteFollowUpType(
     @Param('id', ParseUUIDPipe) id: string,
@@ -248,6 +270,7 @@ export class SettingsController {
    * switches, and it cannot honour what it is forbidden to read. Every mutation above
    * stays administrator-only, so this widens a read, never a write (ADR-0071).
    */
+  @RequirePermission('leads', 'view')
   @Get('activity-reminders/workflow')
   @Roles(...SALES_MODULE_ROLES)
   getActivityWorkflow(): Promise<ActivityWorkflowSettings> {
@@ -255,6 +278,7 @@ export class SettingsController {
   }
 
   /** GET /api/settings/sales-crm/duplicate — the saved payload, or the shipped defaults. */
+  @RequirePermission('system-settings', 'view')
   @Get('sales-crm/duplicate')
   getSalesCrmDuplicate(): Promise<SalesCrmDuplicateSettings> {
     return this.service.getSalesCrmDuplicate();
@@ -265,6 +289,7 @@ export class SettingsController {
    * stored. The author of a change is resolved from the authenticated session, never
    * taken from the body.
    */
+  @RequirePermission('system-settings', 'edit')
   @Put('sales-crm/duplicate')
   async saveSalesCrmDuplicate(
     @Body() dto: UpdateSalesCrmDuplicateDto,
@@ -274,12 +299,14 @@ export class SettingsController {
   }
 
   /** GET /api/settings/sales-crm/general — the saved payload, or the shipped defaults. */
+  @RequirePermission('system-settings', 'view')
   @Get('sales-crm/general')
   getSalesCrmGeneral(): Promise<SalesCrmGeneralSettings> {
     return this.service.getSalesCrmGeneral();
   }
 
   /** PUT /api/settings/sales-crm/general — replaces the payload; returns what was stored. */
+  @RequirePermission('system-settings', 'edit')
   @Put('sales-crm/general')
   saveSalesCrmGeneral(
     @Body() dto: UpdateSalesCrmGeneralDto,
@@ -288,12 +315,14 @@ export class SettingsController {
   }
 
   /** GET /api/settings/application-controls/general — the saved switches, or their defaults. */
+  @RequirePermission('system-settings', 'view')
   @Get('application-controls/general')
   getApplicationGeneral(): Promise<ApplicationGeneralSettings> {
     return this.service.getApplicationGeneral();
   }
 
   /** PUT /api/settings/application-controls/general — replaces them; returns what was stored. */
+  @RequirePermission('system-settings', 'edit')
   @Put('application-controls/general')
   saveApplicationGeneral(
     @Body() dto: UpdateApplicationGeneralDto,
@@ -302,6 +331,7 @@ export class SettingsController {
   }
 
   /** GET /api/settings/application-controls/dashboard — both modes' configuration. */
+  @RequirePermission('system-settings', 'view')
   @Get('application-controls/dashboard')
   getDashboardSettings(): Promise<DashboardSettings> {
     return this.service.getDashboardSettings();
@@ -311,6 +341,7 @@ export class SettingsController {
    * GET /api/settings/application-controls/dashboard/fields — the options each mode
    * offers, from the live Stage and Lead Source catalogues.
    */
+  @RequirePermission('system-settings', 'view')
   @Get('application-controls/dashboard/fields')
   getDashboardFields(): Promise<DashboardFieldCatalogue> {
     return this.service.getDashboardFields();
@@ -322,6 +353,7 @@ export class SettingsController {
    * Both modes travel in one payload: that is what makes switching mode non-destructive
    * a property of the write rather than a hope about the screen.
    */
+  @RequirePermission('system-settings', 'edit')
   @Put('application-controls/dashboard')
   saveDashboardSettings(
     @Body() dto: UpdateDashboardSettingsDto,

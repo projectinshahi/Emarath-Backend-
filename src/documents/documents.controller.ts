@@ -27,6 +27,7 @@ import {
   BulkActionResponse,
   BulkDeleteDocumentsDto,
 } from './dto/bulk-delete-documents.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * Thin by design: validation is the DTO's job, storage and scoping the service's.
@@ -41,18 +42,21 @@ export class DocumentsController {
   constructor(private readonly documents: DocumentsService) {}
 
   /** GET /api/documents — one scoped page of documents plus the total (DOC-03.1). */
+  @RequirePermission('documents', 'view')
   @Get()
   list(@Query() query: ListDocumentsQueryDto): Promise<DocumentListResponse> {
     return this.documents.list(query);
   }
 
   /** GET /api/documents/:id — one scoped document, loaded by the Edit drawer (DOC-04.1). */
+  @RequirePermission('documents', 'view')
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string): Promise<DocumentResponse> {
     return this.documents.findById(id);
   }
 
   /** PATCH /api/documents/:id — rename and/or change access (DOC-04.1). */
+  @RequirePermission('documents', 'edit')
   @Patch(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -62,6 +66,7 @@ export class DocumentsController {
   }
 
   /** DELETE /api/documents/:id — permanently remove the document and its file (DOC-05.1). */
+  @RequirePermission('documents', 'delete')
   @Delete(':id')
   remove(@Param('id', ParseUUIDPipe) id: string): Promise<{ id: string }> {
     return this.documents.remove(id);
@@ -72,6 +77,7 @@ export class DocumentsController {
    * POST (not DELETE) because it carries a body and returns a per-item result; 200, as it
    * acts on existing documents rather than creating one.
    */
+  @RequirePermission('documents', 'delete')
   @Post('bulk/delete')
   @HttpCode(200)
   bulkDelete(@Body() dto: BulkDeleteDocumentsDto): Promise<BulkActionResponse> {
@@ -84,6 +90,7 @@ export class DocumentsController {
    * text parts (File name, Select Users, category) validate through CreateDocumentDto. A file
    * over the storage limit is refused with a 413 while it streams in (DocumentsModule).
    */
+  @RequirePermission('documents', 'create')
   @Post()
   @UseInterceptors(FileInterceptor('file'))
   create(

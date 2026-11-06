@@ -1,6 +1,7 @@
 import { Body, Controller, Param, ParseUUIDPipe, Patch } from '@nestjs/common';
 import { LeadsBoardService } from './leads-board.service';
 import { MoveLeadStageDto, MoveLeadStageResponse } from './dto/move-stage.dto';
+import { RequirePermission } from '../../permissions/require-permission.decorator';
 
 /**
  * The Kanban stage change (KAN-04.1), under `PATCH /api/leads/:id/stage`.
@@ -15,6 +16,7 @@ export class LeadStageController {
   constructor(private readonly service: LeadsBoardService) {}
 
   /** PATCH /api/leads/:id/stage — move this lead to a new Kanban stage (KAN-04.1). */
+  @RequirePermission('leads', 'edit')
   @Patch(':id/stage')
   moveStage(
     @Param('id', ParseUUIDPipe) id: string,

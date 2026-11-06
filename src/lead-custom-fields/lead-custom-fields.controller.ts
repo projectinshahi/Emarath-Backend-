@@ -20,6 +20,7 @@ import {
   ListLeadCustomFieldsQueryDto,
   UpdateLeadCustomFieldDto,
 } from './dto/lead-custom-field.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * Custom-field definitions (LEAD-05.1 / ADR-0051, extended by Settings > Data & Schema
@@ -41,6 +42,7 @@ export class LeadCustomFieldsController {
   constructor(private readonly service: LeadCustomFieldsService) {}
 
   /** GET /api/lead-custom-fields — the active custom columns in display order. */
+  @RequirePermission('leads', 'view')
   @Get()
   list(): Promise<LeadCustomFieldDto[]> {
     return this.service.list();
@@ -50,6 +52,7 @@ export class LeadCustomFieldsController {
    * GET /api/lead-custom-fields/page — the Settings list: searched, type-filtered, paged.
    * A static segment, so it cannot be read as an id.
    */
+  @RequirePermission('system-settings', 'view')
   @Get('page')
   @Roles(UserRole.SUPERADMIN)
   page(
@@ -59,12 +62,14 @@ export class LeadCustomFieldsController {
   }
 
   /** POST /api/lead-custom-fields — create a custom field (label + type + options). */
+  @RequirePermission('system-settings', 'create')
   @Post()
   create(@Body() dto: CreateLeadCustomFieldDto): Promise<LeadCustomFieldDto> {
     return this.service.create(dto);
   }
 
   /** PATCH /api/lead-custom-fields/:id — edit the label, status, type and options. */
+  @RequirePermission('system-settings', 'edit')
   @Patch(':id')
   @Roles(UserRole.SUPERADMIN)
   update(
@@ -75,6 +80,7 @@ export class LeadCustomFieldsController {
   }
 
   /** DELETE /api/lead-custom-fields/:id — soft-delete a field nothing has been filed under. */
+  @RequirePermission('system-settings', 'delete')
   @Delete(':id')
   @Roles(UserRole.SUPERADMIN)
   @HttpCode(200)

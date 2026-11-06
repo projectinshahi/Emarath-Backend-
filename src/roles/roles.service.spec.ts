@@ -7,6 +7,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CurrentUserService } from '../auth/current-user';
 import { UserRole } from '../generated/prisma/client';
 import { RolesService } from './roles.service';
+import { DEFAULT_ROLE_PERMISSIONS } from '../permissions/default-role-permissions';
+import { grantToRow } from '../permissions/effective-permissions';
 
 const ADMIN = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 const ROOT = 'bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb';
@@ -49,6 +51,10 @@ function makeService() {
   const roleUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
   const auditCreateMany = jest.fn();
   const queryRaw = jest.fn().mockResolvedValue([]);
+  // The role's grants (B2A / ADR-0102): none stored before a create or a re-point.
+  const permissionFindMany = jest.fn().mockResolvedValue([]);
+  const permissionDeleteMany = jest.fn().mockResolvedValue({ count: 0 });
+  const permissionCreateMany = jest.fn().mockResolvedValue({ count: 0 });
   // Callback transactions run against the same double; array ones resolve their operations.
   const transaction = jest.fn((arg: ((tx: unknown) => unknown) | unknown[]) =>
     typeof arg === 'function' ? arg(prisma) : Promise.all(arg),
@@ -64,6 +70,11 @@ function makeService() {
       updateMany: roleUpdateMany,
     },
     user: { count: userCount },
+    rolePermission: {
+      findMany: permissionFindMany,
+      deleteMany: permissionDeleteMany,
+      createMany: permissionCreateMany,
+    },
     auditEvent: { createMany: auditCreateMany },
     $queryRaw: queryRaw,
     $transaction: transaction,
@@ -87,6 +98,8 @@ function makeService() {
     transaction,
     auditCreateMany,
     queryRaw,
+    permissionDeleteMany,
+    permissionCreateMany,
   };
 }
 
@@ -292,6 +305,12 @@ describe('RolesService — history (AUD-01)', () => {
           source: 'roles.create',
           after: { name: 'User', baseRole: 'SALES_AGENT', parentId: ROOT },
         }),
+        // Its starting grants (B2A / ADR-0102).
+        expect.objectContaining({
+          entityId: CHILD,
+          action: 'PERMISSIONS_CHANGED',
+          source: 'roles.create',
+        }),
       ],
     });
   });
@@ -317,6 +336,12 @@ describe('RolesService — history (AUD-01)', () => {
           source: 'roles.update',
           before: { baseRole: 'SALES_AGENT' },
           after: { baseRole: 'SALES_MANAGER' },
+        }),
+        // The new base role's grants replace the old (B2A / ADR-0102).
+        expect.objectContaining({
+          entityId: CHILD,
+          action: 'PERMISSIONS_CHANGED',
+          source: 'roles.update',
         }),
       ],
     });
@@ -642,5 +667,90 @@ describe('RolesService — built-in roles and roles with members (ADR-0101)', ()
       mocks.service.update(CHILD, { baseRole: UserRole.QC }),
     ).rejects.toBeInstanceOf(ConflictException);
     expect(mocks.roleUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('RolesService — role grants (B2A / ADR-0102)', () => {
+  it("gives a new role its base role's default grants and records them", async () => {
+    const mocks = makeService();
+    mocks.roleFindMany
+      .mockResolvedValueOnce(graph())
+      .mockResolvedValue(fullRows());
+    mocks.roleFindFirst.mockResolvedValue(null);
+    mocks.roleCreate.mockResolvedValue({
+      id: CHILD,
+      name: 'Field QC',
+      baseRole: UserRole.QC,
+      parentId: null,
+    });
+
+    await mocks.service.create({ name: 'Field QC', baseRole: UserRole.QC });
+
+    expect(mocks.permissionCreateMany).toHaveBeenCalledWith({
+      data: DEFAULT_ROLE_PERMISSIONS[UserRole.QC].map((grant) => ({
+        roleId: CHILD,
+        ...grantToRow(grant),
+      })),
+    });
+    const [{ data }] = mocks.auditCreateMany.mock.calls[0] as [
+      { data: { action: string; after?: Record<string, unknown> }[] },
+    ];
+    expect(data.map((event) => event.action)).toEqual([
+      'CREATED',
+      'PERMISSIONS_CHANGED',
+    ]);
+    expect(Object.keys(data[1].after ?? {}).sort()).toEqual([
+      'documents',
+      'orders',
+      'qc',
+    ]);
+  });
+
+  it("resets an unheld custom role's grants when it is re-pointed", async () => {
+    const mocks = makeService();
+    mocks.roleFindMany
+      .mockResolvedValueOnce(graph())
+      .mockResolvedValue(fullRows());
+    mocks.userCount.mockResolvedValue(0);
+    mocks.roleUpdate.mockResolvedValue({
+      name: 'User',
+      baseRole: UserRole.ACCOUNTS_EXECUTIVE,
+      parentId: ROOT,
+    });
+
+    await mocks.service.update(CHILD, {
+      baseRole: UserRole.ACCOUNTS_EXECUTIVE,
+    });
+
+    expect(mocks.permissionDeleteMany).toHaveBeenCalledWith({
+      where: { roleId: CHILD },
+    });
+    expect(mocks.permissionCreateMany).toHaveBeenCalledWith({
+      data: DEFAULT_ROLE_PERMISSIONS[UserRole.ACCOUNTS_EXECUTIVE].map(
+        (grant) => ({ roleId: CHILD, ...grantToRow(grant) }),
+      ),
+    });
+  });
+
+  it('leaves the grants alone on a rename, a move, or a re-sent base role', async () => {
+    const mocks = makeService();
+    mocks.roleFindMany
+      .mockResolvedValueOnce(graph())
+      .mockResolvedValue(fullRows());
+    mocks.roleFindFirst.mockResolvedValue(null);
+    mocks.roleUpdate.mockResolvedValue({
+      name: 'Users',
+      baseRole: UserRole.SALES_AGENT,
+      parentId: null,
+    });
+
+    await mocks.service.update(CHILD, {
+      name: 'Users',
+      baseRole: UserRole.SALES_AGENT,
+      parentId: null,
+    });
+
+    expect(mocks.permissionDeleteMany).not.toHaveBeenCalled();
+    expect(mocks.permissionCreateMany).not.toHaveBeenCalled();
   });
 });

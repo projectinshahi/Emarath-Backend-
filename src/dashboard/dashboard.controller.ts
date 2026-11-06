@@ -39,6 +39,7 @@ import {
   SalesPipelineOverview,
   SalesPipelineService,
 } from './sales-pipeline.service';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /** Thin by design: validation is the DTO's job, scoping the service's. */
 @Controller('dashboard')
@@ -62,6 +63,7 @@ export class DashboardController {
    * period (DASH-02.1). `counters` narrows the response to what a card needs;
    * omitting it returns all six.
    */
+  @RequirePermission('dashboard', 'view')
   @Get('kpis')
   getKpis(@Query() query: DashboardKpisQueryDto): Promise<DashboardKpis> {
     return this.kpis.getKpis(query);
@@ -73,6 +75,7 @@ export class DashboardController {
    * dashboard is every user's landing page, and the rows are already scoped by
    * `leadScopeWhere`.
    */
+  @RequirePermission('dashboard', 'view')
   @Get('summary')
   getSummary(): Promise<DashboardSummary> {
     return this.summary.getSummary();
@@ -83,6 +86,7 @@ export class DashboardController {
    * (DASH-03.1): Total Leads, Total Calls, Total Conversion and % Revenue Target
    * Achieved for one widget's period, scoped by role.
    */
+  @RequirePermission('dashboard', 'view')
   @Get('team-revenue')
   getTeamRevenue(
     @Query() query: DashboardPeriodQueryDto,
@@ -95,6 +99,7 @@ export class DashboardController {
    * (DASH-04.1). Both percentages may exceed 100 % and are null when they cannot
    * be computed, which the UI renders as NA.
    */
+  @RequirePermission('dashboard', 'view')
   @Get('leaderboard')
   getLeaderboard(
     @Query() query: DashboardPeriodQueryDto,
@@ -111,6 +116,7 @@ export class DashboardController {
    * pipe whitelists unknown properties away, so declaring the narrower DTO here
    * would strip `page`/`size` and leave the paging silently inert.
    */
+  @RequirePermission('dashboard', 'view')
   @Get('call-activity')
   getCallActivity(
     @Query() query: CallActivityQueryDto,
@@ -123,6 +129,7 @@ export class DashboardController {
    * hot leads ranked by value, the role-scoped total, and the running total over
    * every hot lead in the period rather than just the page.
    */
+  @RequirePermission('dashboard', 'view')
   @Get('hot-leads')
   getHotLeads(@Query() query: HotLeadsQueryDto): Promise<HotLeadsResponse> {
     return this.hotLeads.getHotLeads(query);
@@ -134,6 +141,7 @@ export class DashboardController {
    * is the predicate its own report already owns, so none of the three can drift
    * from the report it mirrors.
    */
+  @RequirePermission('dashboard', 'view')
   @Get('leads-attention')
   getLeadsAttention(
     @Query() query: LeadsAttentionQueryDto,
@@ -146,6 +154,7 @@ export class DashboardController {
    * selected bucket's page (DASH-09.2). Rows carry the worklist row shape, so the
    * Dashboard table reuses the Activities row actions unchanged.
    */
+  @RequirePermission('dashboard', 'view')
   @Get('activities')
   getActivities(
     @Query() query: ActivitiesTrackerQueryDto,
@@ -158,6 +167,7 @@ export class DashboardController {
    * source for one widget's period (DASH-10.1), on the date dimension `mode`
    * selects: the lead's own creation date, or its assignment date.
    */
+  @RequirePermission('dashboard', 'view')
   @Get('lead-source-summary')
   getLeadSourceSummary(
     @Query() query: LeadSourceSummaryQueryDto,
@@ -170,6 +180,7 @@ export class DashboardController {
    * for one widget's period (DASH-11.1), broken down by `breakdown`: the lead's
    * acquisition source, or the sales team member it is assigned to.
    */
+  @RequirePermission('dashboard', 'view')
   @Get('leads-conversion')
   getLeadsConversion(
     @Query() query: LeadsConversionQueryDto,
@@ -182,6 +193,7 @@ export class DashboardController {
    * Pipeline", in configured order, with the leads sitting in it for one widget's
    * period (DASH-12.1). The counts are the Kanban board's own rollup.
    */
+  @RequirePermission('dashboard', 'view')
   @Get('sales-pipeline')
   getSalesPipeline(
     @Query() query: DashboardPeriodQueryDto,

@@ -10,6 +10,7 @@ import {
   FirstResponseSettings,
   SetFirstResponseSettingsDto,
 } from './dto/view-preference.dto';
+import { SelfService } from '../permissions/require-permission.decorator';
 
 /**
  * Per-user table layout endpoints (LEAD-05.1), under `/api/view-preferences`.
@@ -27,6 +28,7 @@ export class ViewPreferencesController {
    * a per-pipeline map. Declared before `:viewKey` so the static segment is never
    * captured as a view key.
    */
+  @SelfService()
   @Get('kanban-pins')
   getKanbanPins(): Promise<KanbanPins> {
     return this.service.getKanbanPins();
@@ -36,6 +38,7 @@ export class ViewPreferencesController {
    * PUT /api/view-preferences/kanban-pins — pin (or unpin) one stage of a pipeline for
    * the caller; returns the updated map. One pin per pipeline.
    */
+  @SelfService()
   @Put('kanban-pins')
   setKanbanPin(@Body() dto: SetKanbanPinDto): Promise<KanbanPins> {
     return this.service.setKanbanPin(dto.pipeline, dto.stage ?? null);
@@ -46,12 +49,14 @@ export class ViewPreferencesController {
    * (RPT-02.8), falling back to the report's defaults. Declared before `:viewKey` so the
    * static segment is never captured as a view key.
    */
+  @SelfService()
   @Get('lead-aging-thresholds')
   getAgingThresholds(): Promise<AgingThresholds> {
     return this.service.getAgingThresholds();
   }
 
   /** PUT /api/view-preferences/lead-aging-thresholds — saves the caller's bands. */
+  @SelfService()
   @Put('lead-aging-thresholds')
   setAgingThresholds(
     @Body() dto: SetAgingThresholdsDto,
@@ -67,12 +72,14 @@ export class ViewPreferencesController {
    * settings (RPT-02.9). Declared before `:viewKey` so the static segment is never
    * captured as a view key.
    */
+  @SelfService()
   @Get('lead-first-response-settings')
   getFirstResponseSettings(): Promise<FirstResponseSettings> {
     return this.service.getFirstResponseSettings();
   }
 
   /** PUT /api/view-preferences/lead-first-response-settings — saves them. */
+  @SelfService()
   @Put('lead-first-response-settings')
   setFirstResponseSettings(
     @Body() dto: SetFirstResponseSettingsDto,
@@ -83,6 +90,7 @@ export class ViewPreferencesController {
   }
 
   /** GET /api/view-preferences/:viewKey — the caller's saved layout, or null. */
+  @SelfService()
   @Get(':viewKey')
   get(
     @Param('viewKey') viewKey: string,
@@ -91,6 +99,7 @@ export class ViewPreferencesController {
   }
 
   /** PUT /api/view-preferences/:viewKey — save the caller's layout for a view. */
+  @SelfService()
   @Put(':viewKey')
   save(
     @Param('viewKey') viewKey: string,

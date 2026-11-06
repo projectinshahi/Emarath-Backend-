@@ -6,6 +6,7 @@ import {
   AuditEventListResponse,
   ListAuditEventsDto,
 } from './dto/audit-event.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The customer journey, read (ADR-0083 §11 of the client specification: status changes,
@@ -23,6 +24,7 @@ import {
 export class AuditEventsController {
   constructor(private readonly events: AuditEventsService) {}
 
+  @RequirePermission('orders', 'view')
   @Get()
   @Roles(...LOGISTICS_READ_ROLES)
   list(@Query() query: ListAuditEventsDto): Promise<AuditEventListResponse> {

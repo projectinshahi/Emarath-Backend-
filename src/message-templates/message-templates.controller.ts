@@ -20,6 +20,7 @@ import {
   MessageTemplateRow,
   UpdateMessageTemplateDto,
 } from './dto/message-template.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * Settings → Communication → Templates, under `/api/message-templates`.
@@ -40,6 +41,7 @@ export class MessageTemplatesController {
   ) {}
 
   /** GET /api/message-templates — one page, searched and filtered server-side. */
+  @RequirePermission('system-settings', 'view')
   @Get()
   list(
     @Query() query: ListMessageTemplatesQueryDto,
@@ -48,6 +50,7 @@ export class MessageTemplatesController {
   }
 
   /** POST /api/message-templates — the author comes from the session, never the body. */
+  @RequirePermission('system-settings', 'create')
   @Post()
   async create(
     @Body() dto: CreateMessageTemplateDto,
@@ -57,6 +60,7 @@ export class MessageTemplatesController {
   }
 
   /** PATCH /api/message-templates/:id — edits the row in place. */
+  @RequirePermission('system-settings', 'edit')
   @Patch(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -66,6 +70,7 @@ export class MessageTemplatesController {
   }
 
   /** DELETE /api/message-templates/:id — soft delete. */
+  @RequirePermission('system-settings', 'delete')
   @Delete(':id')
   remove(@Param('id', ParseUUIDPipe) id: string): Promise<{ id: string }> {
     return this.service.remove(id);

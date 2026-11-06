@@ -36,15 +36,26 @@ function fakeRoles(initial: Row[] = []) {
       return Promise.resolve({ id: row.id });
     }),
   };
-  const client = { role } as unknown as Pick<Prisma.TransactionClient, 'role'>;
-  return { client, rows, role };
+  // The grants the seed writes for a role it creates (ADR-0102).
+  const grants: { roleId: string; module: string; canView: boolean }[] = [];
+  const rolePermission = {
+    createMany: jest.fn(({ data }: { data: typeof grants }) => {
+      grants.push(...data);
+      return Promise.resolve({ count: data.length });
+    }),
+  };
+  const client = { role, rolePermission } as unknown as Pick<
+    Prisma.TransactionClient,
+    'role' | 'rolePermission'
+  >;
+  return { client, rows, role, grants };
 }
 
 const snapshot = (rows: Row[]) =>
   [...rows].sort((a, b) => a.id.localeCompare(b.id));
 
 describe('seedBuiltInRoles (ADR-0101)', () => {
-  it('creates the nine built-ins with their keys on an empty table, QC under the Logistics Manager', async () => {
+  it('creates every built-in with its key on an empty table, QC under the Logistics Manager', async () => {
     const { client, rows } = fakeRoles();
 
     const result = await seedBuiltInRoles(client);
@@ -128,5 +139,44 @@ describe('seedBuiltInRoles (ADR-0101)', () => {
     await seedBuiltInRoles(client);
 
     expect(rows.find((row) => row.systemKey === 'QC')?.parentId).toBeNull();
+  });
+});
+
+describe('seedBuiltInRoles — MIS and default grants (ADR-0102)', () => {
+  it('creates the MIS built-in under its key, holding no grant', async () => {
+    const { client, rows, grants } = fakeRoles();
+
+    await seedBuiltInRoles(client);
+
+    const mis = rows.find((row) => row.systemKey === 'MIS');
+    expect(mis).toMatchObject({
+      name: 'MIS',
+      baseRole: UserRole.MIS,
+      parentId: null,
+    });
+    expect(grants.filter((grant) => grant.roleId === mis?.id)).toEqual([]);
+  });
+
+  it('gives each built-in it creates its base role default grants, and none to one it keeps', async () => {
+    const kept: Row = {
+      id: 'kept-agent',
+      name: 'Field Agents',
+      baseRole: UserRole.SALES_AGENT,
+      systemKey: 'SALES_AGENT',
+      parentId: null,
+      deletedAt: null,
+    };
+    const { client, rows, grants } = fakeRoles([kept]);
+
+    await seedBuiltInRoles(client);
+
+    expect(grants.some((grant) => grant.roleId === 'kept-agent')).toBe(false);
+    const qc = rows.find((row) => row.systemKey === 'QC');
+    expect(
+      grants
+        .filter((grant) => grant.roleId === qc?.id)
+        .map((grant) => grant.module)
+        .sort(),
+    ).toEqual(['documents', 'orders', 'qc']);
   });
 });

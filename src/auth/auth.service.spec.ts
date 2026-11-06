@@ -12,6 +12,7 @@ import type { RefreshTokenService } from './refresh-token.service';
 import type { PasswordResetService } from './password-reset.service';
 import type { MailerService } from './mailer.service';
 import { UserRole } from '../generated/prisma/client';
+import { effectivePermissions } from '../permissions/effective-permissions';
 
 const PASSWORD = 'Correct-horse-1';
 const HASH = bcrypt.hashSync(PASSWORD, 10);
@@ -30,6 +31,8 @@ function makeService(row: typeof USER_ROW | null, mailEnabled = true) {
   // Login and the reset request look the address up case-insensitively, as rows to choose from.
   const findMany = jest.fn().mockResolvedValue(row ? [row] : []);
   const update = jest.fn().mockResolvedValue(row);
+  // The named role's grants, read once the password has passed (B2A / ADR-0102). No role link here.
+  const findUniqueOrThrow = jest.fn().mockResolvedValue({ orgRole: null });
   const signAsync = jest.fn().mockResolvedValue('signed.jwt.token');
   const issue = jest.fn().mockResolvedValue('raw-refresh-token');
   const verify = jest.fn();
@@ -43,7 +46,7 @@ function makeService(row: typeof USER_ROW | null, mailEnabled = true) {
   // A reset's new hash and its history are one array transaction (AUD-01).
   const auditCreateMany = jest.fn();
   const prisma = {
-    user: { findFirst, findMany, update },
+    user: { findFirst, findMany, update, findUniqueOrThrow },
     auditEvent: { createMany: auditCreateMany },
     $transaction: jest.fn((ops: unknown[]) => Promise.all(ops)),
   } as unknown as PrismaService;
@@ -84,6 +87,7 @@ function makeService(row: typeof USER_ROW | null, mailEnabled = true) {
     findFirst,
     findMany,
     update,
+    findUniqueOrThrow,
     signAsync,
     issue,
     verify,
@@ -116,6 +120,8 @@ describe('AuthService.login (AUTH-01.2/01.3)', () => {
       name: USER_ROW.name,
       email: USER_ROW.email,
       role: UserRole.SUPERADMIN,
+      // No role link: the internal role's defaults, today's access (B2A / ADR-0102).
+      permissions: effectivePermissions({ role: UserRole.SUPERADMIN }),
     });
     expect(result.user).not.toHaveProperty('passwordHash');
     // The access token carries the team claim (AUTH-02.1 / ADR-0030 §4) — null here.
@@ -231,6 +237,9 @@ describe('AuthService.login (AUTH-01.2/01.3)', () => {
       expect(findMany).toHaveBeenCalledTimes(1);
       expect(findFirst).not.toHaveBeenCalled();
     }
+    // The grants are read only after the password passed (B2A), so a refusal costs the same.
+    expect(known.findUniqueOrThrow).toHaveBeenCalledTimes(1);
+    expect(unknown.findUniqueOrThrow).not.toHaveBeenCalled();
   });
 });
 
@@ -241,8 +250,9 @@ describe('AuthService.refresh (AUTH-01.3)', () => {
     email: USER_ROW.email,
     role: USER_ROW.role,
   };
-  // The refresh query also selects team (AUTH-02.1) so the rotated token carries it.
-  const ROW = { ...PUBLIC, team: 'Sales' };
+  // The refresh query also selects team (AUTH-02.1) so the rotated token carries it, and the
+  // named role with its grants (B2A / ADR-0102) — none here.
+  const ROW = { ...PUBLIC, team: 'Sales', orgRole: null };
 
   it('rotates the refresh token and mints a fresh access token (AC3)', async () => {
     const { service, findFirst, verify, rotate, signAsync } =
@@ -263,7 +273,10 @@ describe('AuthService.refresh (AUTH-01.3)', () => {
     );
     expect(result.accessToken).toBe('signed.jwt.token');
     expect(result.refreshToken).toBe('rotated-refresh-token');
-    expect(result.user).toEqual(PUBLIC);
+    expect(result.user).toEqual({
+      ...PUBLIC,
+      permissions: effectivePermissions({ role: USER_ROW.role }),
+    });
     expect(signAsync).toHaveBeenCalledWith({
       sub: USER_ROW.id,
       role: USER_ROW.role,

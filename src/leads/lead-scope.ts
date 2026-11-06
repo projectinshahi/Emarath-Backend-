@@ -68,11 +68,13 @@ export function leadScopeWhere(
       return { ...visible, ...openPipelinesWhere(user) };
 
     // The operational roles hold no sales access (ADR-0084): no lead matches. Their
-    // Logistics and Accounts records will carry their own scope.
+    // Logistics and Accounts records will carry their own scope. MIS holds nothing until its
+    // permissions are approved (ADR-0102).
     case UserRole.LOGISTICS_MANAGER:
     case UserRole.LOGISTICS_EXECUTIVE:
     case UserRole.ACCOUNTS_EXECUTIVE:
     case UserRole.QC:
+    case UserRole.MIS:
       return { ...visible, id: { in: [] } };
   }
 }

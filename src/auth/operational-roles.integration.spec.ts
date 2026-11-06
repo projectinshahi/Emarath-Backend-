@@ -366,9 +366,11 @@ describe('Operational roles across every route (ADR-0084)', () => {
       UserRole.ACCOUNTS_EXECUTIVE,
       UserRole.QC,
     ]);
-    expect([...OPERATIONAL_ROLES, ...SALES_MODULE_ROLES].sort()).toEqual(
-      Object.values(UserRole).sort(),
-    );
+    // MIS (ADR-0102) is in neither group on purpose: until its permissions are approved it holds
+    // nothing, which route-permissions.integration.spec.ts proves on every route.
+    expect(
+      [...OPERATIONAL_ROLES, ...SALES_MODULE_ROLES, UserRole.MIS].sort(),
+    ).toEqual(Object.values(UserRole).sort());
   });
 
   describe.each(OPERATIONAL_ROLES)('%s', (role) => {

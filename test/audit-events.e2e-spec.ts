@@ -39,7 +39,8 @@ describe('Audit journey (e2e)', () => {
     means the guard refused the role, 400 means it admitted the role and the pipe then refused
     the id — before the service, so no query ever ran with it.
   */
-  it.each(Object.values(UserRole))(
+  // MIS holds nothing until its permissions are approved (ADR-0102).
+  it.each(Object.values(UserRole).filter((role) => role !== UserRole.MIS))(
     '%s gets 400 for a malformed leadId',
     async (role) => {
       await request(app.getHttpServer())
@@ -48,6 +49,13 @@ describe('Audit journey (e2e)', () => {
         .expect(400);
     },
   );
+
+  it('refuses MIS (403) before the id is looked at', async () => {
+    await request(app.getHttpServer())
+      .get('/api/audit/events?leadId=not-a-uuid')
+      .set('Cookie', await cookieFor(UserRole.MIS))
+      .expect(403);
+  });
 
   it('refuses a read with no leadId', async () => {
     await request(app.getHttpServer())

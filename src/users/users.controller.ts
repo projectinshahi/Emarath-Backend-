@@ -24,6 +24,7 @@ import {
   UserDetailResponse,
   UserResponse,
 } from './dto/user.dto';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * Team member administration (Settings → Users & Access), under `/api/users`.
@@ -40,6 +41,7 @@ export class UsersController {
   constructor(private readonly service: UsersService) {}
 
   /** GET /api/users — one page of the roster, with search and the Role filter. */
+  @RequirePermission('user-management', 'view')
   @Get()
   list(
     @Query() query: ListUsersQueryDto,
@@ -48,30 +50,35 @@ export class UsersController {
   }
 
   /** GET /api/users/roles — the wizard's named-role options. */
+  @RequirePermission('user-management', 'view')
   @Get('roles')
   roles(): Promise<{ id: string; name: string; baseRole: UserRole }[]> {
     return this.service.roles();
   }
 
   /** GET /api/users/lead-forms — the wizard's "Assign Lead Form" options. */
+  @RequirePermission('user-management', 'view')
   @Get('lead-forms')
   leadForms(): Promise<{ id: string; name: string }[]> {
     return this.service.leadForms();
   }
 
   /** GET /api/users/permission-catalog — matrix rows, labels and applicable cells. */
+  @RequirePermission('user-management', 'view')
   @Get('permission-catalog')
   permissionCatalog(): typeof PERMISSION_CATALOG {
     return this.service.permissionCatalog();
   }
 
   /** GET /api/users/:id — the full wizard configuration, for the edit drawer. */
+  @RequirePermission('user-management', 'view')
   @Get(':id')
   detail(@Param('id', ParseUUIDPipe) id: string): Promise<UserDetailResponse> {
     return this.service.detail(id);
   }
 
   /** POST /api/users — create a team member with their full configuration. */
+  @RequirePermission('user-management', 'create')
   @Post()
   create(@Body() dto: CreateUserDto): Promise<UserDetailResponse> {
     return this.service.create(dto);
@@ -81,6 +88,7 @@ export class UsersController {
    * POST /api/users/:id/avatar — store the profile picture (PNG/JPG ≤ 5MB). A larger file is
    * a 413 while it streams in, before it is buffered (ADR-0095).
    */
+  @RequirePermission('user-management', 'edit')
   @Post(':id/avatar')
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: AVATAR_MAX_BYTES } }),
@@ -93,6 +101,7 @@ export class UsersController {
   }
 
   /** PATCH /api/users/:id — edit a team member's profile, role, access or matrix. */
+  @RequirePermission('user-management', 'edit')
   @Patch(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -102,6 +111,7 @@ export class UsersController {
   }
 
   /** PATCH /api/users/:id/password — set a team member's password. */
+  @RequirePermission('user-management', 'edit')
   @Patch(':id/password')
   setPassword(
     @Param('id', ParseUUIDPipe) id: string,
@@ -111,6 +121,7 @@ export class UsersController {
   }
 
   /** DELETE /api/users/:id — soft-delete a team member and end their sessions. */
+  @RequirePermission('user-management', 'delete')
   @Delete(':id')
   remove(@Param('id', ParseUUIDPipe) id: string): Promise<{ id: string }> {
     return this.service.remove(id);

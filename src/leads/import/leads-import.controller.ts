@@ -24,6 +24,7 @@ import {
   ParseResult,
   ValidateResult,
 } from './dto/import-response.dto';
+import { RequirePermission } from '../../permissions/require-permission.decorator';
 
 /**
  * Buffer at most the business cap; the service re-checks and reports cleanly. Browsers
@@ -52,12 +53,14 @@ export class LeadsImportController {
   constructor(private readonly service: LeadsImportService) {}
 
   /** GET /api/leads/import/fields — the target field catalog. */
+  @RequirePermission('data-import-export', 'view')
   @Get('fields')
   fields(): { fields: ImportFieldOption[] } {
     return this.service.fields();
   }
 
   /** GET /api/leads/import/sample?format=csv|xlsx — the import template (ADR-0088). */
+  @RequirePermission('data-import-export', 'view')
   @Get('sample')
   async sample(
     @Res() res: Response,
@@ -78,6 +81,7 @@ export class LeadsImportController {
   }
 
   /** GET /api/leads/import/history — recent jobs, scoped by role. */
+  @RequirePermission('data-import-export', 'view')
   @Get('history')
   history(
     @Query('limit') limit?: string,
@@ -86,6 +90,7 @@ export class LeadsImportController {
   }
 
   /** GET /api/leads/import/:jobId/errors — failed rows as JSON or `?format=csv`. */
+  @RequirePermission('data-import-export', 'view')
   @Get(':jobId/errors')
   async errors(
     @Param('jobId', ParseUUIDPipe) jobId: string,
@@ -110,6 +115,7 @@ export class LeadsImportController {
   }
 
   /** GET /api/leads/import/:jobId — poll one job. */
+  @RequirePermission('data-import-export', 'view')
   @Get(':jobId')
   job(
     @Param('jobId', ParseUUIDPipe) jobId: string,
@@ -118,6 +124,7 @@ export class LeadsImportController {
   }
 
   /** POST /api/leads/import/parse — detect columns and preview rows. */
+  @RequirePermission('data-import-export', 'create')
   @Post('parse')
   @UseInterceptors(FileInterceptor('file', UPLOAD_OPTIONS))
   parse(@UploadedFile() file?: Express.Multer.File): Promise<ParseResult> {
@@ -125,6 +132,7 @@ export class LeadsImportController {
   }
 
   /** POST /api/leads/import/validate — classify rows without persisting. */
+  @RequirePermission('data-import-export', 'create')
   @Post('validate')
   @UseInterceptors(FileInterceptor('file', UPLOAD_OPTIONS))
   validate(
@@ -135,6 +143,7 @@ export class LeadsImportController {
   }
 
   /** POST /api/leads/import — start an async import, returns the job id. */
+  @RequirePermission('data-import-export', 'create')
   @Post()
   @HttpCode(202)
   @UseInterceptors(FileInterceptor('file', UPLOAD_OPTIONS))

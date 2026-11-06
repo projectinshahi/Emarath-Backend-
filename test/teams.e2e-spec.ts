@@ -41,8 +41,9 @@ describe('Teams (e2e)', () => {
   const notAdmin = Object.values(UserRole).filter(
     (role) => role !== UserRole.SUPERADMIN,
   );
+  // MIS is in neither group: it holds nothing until its permissions are approved (ADR-0102).
   const salesRoles = Object.values(UserRole).filter(
-    (role) => !OPERATIONAL_ROLES.includes(role),
+    (role) => !OPERATIONAL_ROLES.includes(role) && role !== UserRole.MIS,
   );
 
   describe('/api/teams', () => {
@@ -116,8 +117,8 @@ describe('Teams (e2e)', () => {
         .expect(401);
     });
 
-    it.each(OPERATIONAL_ROLES)(
-      '%s is refused (403): post-sale roles see no sales figures',
+    it.each([...OPERATIONAL_ROLES, UserRole.MIS])(
+      '%s is refused (403): post-sale roles and MIS see no sales figures',
       async (role) => {
         const cookie = await cookieFor(role);
         await server()

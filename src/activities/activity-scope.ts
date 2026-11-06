@@ -51,11 +51,13 @@ export function activityScopeWhere(
     case UserRole.MARKETING_ANALYST:
       return visible;
 
-    // Operational roles hold no sales access (ADR-0084): no activity matches.
+    // Operational roles hold no sales access (ADR-0084), nor does MIS yet (ADR-0102): no
+    // activity matches.
     case UserRole.LOGISTICS_MANAGER:
     case UserRole.LOGISTICS_EXECUTIVE:
     case UserRole.ACCOUNTS_EXECUTIVE:
     case UserRole.QC:
+    case UserRole.MIS:
       return { ...visible, id: { in: [] } };
   }
 }

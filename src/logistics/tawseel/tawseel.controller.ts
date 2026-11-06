@@ -5,6 +5,7 @@ import {
   TawseelClient,
   TawseelPickupLocationListResponse,
 } from './tawseel.client';
+import { RequirePermission } from '../../permissions/require-permission.decorator';
 
 /**
  * The Tawseel courier API, Phase 1: read-only, under `/api/logistics/tawseel`.
@@ -22,6 +23,7 @@ export class TawseelController {
    * GET /api/logistics/tawseel/pickup-locations — the account's pickup locations, as Tawseel lists
    * them. Unpaginated: Tawseel returns the whole list, a handful of warehouses.
    */
+  @RequirePermission('dispatch', 'view')
   @Get('pickup-locations')
   @Roles(...MANAGER_ROLES)
   async pickupLocations(): Promise<TawseelPickupLocationListResponse> {

@@ -21,6 +21,10 @@ import {
 } from './dto/tag-access.dto';
 import { MyTagAccess, TagAccessService } from './tag-access.service';
 import { TagPermissionsService } from './tag-permissions.service';
+import {
+  RequirePermission,
+  SelfService,
+} from '../permissions/require-permission.decorator';
 
 /**
  * Tag Permissions (ADR-0091), under `/api/tag-access`.
@@ -39,6 +43,7 @@ export class TagAccessController {
   ) {}
 
   /** GET /api/tag-access/me — the caller's effective permissions and selectable tags. */
+  @SelfService()
   @Get('me')
   @Roles(...SALES_MODULE_ROLES)
   async me(): Promise<MyTagAccess> {
@@ -46,18 +51,21 @@ export class TagAccessController {
   }
 
   /** GET /api/tag-access — every team and user with what they currently get. */
+  @RequirePermission('system-settings', 'view')
   @Get()
   overview(): Promise<TagAccessOverview> {
     return this.permissions.overview();
   }
 
   /** PUT /api/tag-access/teams — set a team's default. */
+  @RequirePermission('system-settings', 'edit')
   @Put('teams')
   saveTeam(@Body() dto: SaveTeamTagAccessDto): Promise<TagAccessOverview> {
     return this.permissions.saveTeam(dto);
   }
 
   /** DELETE /api/tag-access/teams?team=… — back to the pre-feature default. */
+  @RequirePermission('system-settings', 'delete')
   @Delete('teams')
   resetTeam(@Query('team') team?: string): Promise<TagAccessOverview> {
     const name = team?.trim();
@@ -68,6 +76,7 @@ export class TagAccessController {
   }
 
   /** PUT /api/tag-access/users/:userId — set (or, with nothing overridden, clear) an override. */
+  @RequirePermission('system-settings', 'edit')
   @Put('users/:userId')
   saveUser(
     @Param('userId', ParseUUIDPipe) userId: string,
@@ -77,6 +86,7 @@ export class TagAccessController {
   }
 
   /** DELETE /api/tag-access/users/:userId — the user inherits their team again. */
+  @RequirePermission('system-settings', 'delete')
   @Delete('users/:userId')
   resetUser(
     @Param('userId', ParseUUIDPipe) userId: string,

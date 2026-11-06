@@ -83,3 +83,11 @@ export const ASSIGNABLE_USER_WHERE = {
 export function isOperationalRole(role: UserRole | undefined): boolean {
   return role !== undefined && OPERATIONAL_ROLES.includes(role);
 }
+
+/**
+ * Whether a role holds the sales modules. An allowlist rather than "not operational", so a role
+ * added later — MIS (B2A / ADR-0102) — holds nothing it is not given.
+ */
+export function hasSalesAccess(role: UserRole | undefined): boolean {
+  return role !== undefined && SALES_MODULE_ROLES.includes(role);
+}

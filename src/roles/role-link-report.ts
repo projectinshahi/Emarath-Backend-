@@ -1,5 +1,5 @@
 import { Prisma, UserRole } from '../generated/prisma/client';
-import { isOperationalRole } from '../auth/role-groups';
+import { hasSalesAccess } from '../auth/role-groups';
 import { deniedPipelines } from '../pipelines/pipeline-access';
 
 type ReportClient = Pick<
@@ -88,7 +88,7 @@ export async function buildRoleLinkReport(
       possibleRole: candidate && { id: candidate.id, name: candidate.name },
     };
 
-    if (user.role === UserRole.SUPERADMIN || isOperationalRole(user.role)) {
+    if (user.role === UserRole.SUPERADMIN || !hasSalesAccess(user.role)) {
       missingLinks.push({
         ...base,
         leadAccess:

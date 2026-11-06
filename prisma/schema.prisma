@@ -45,6 +45,10 @@ enum UserRole {
   /// The QC team, a separate role under the Logistics Manager (client clarification Q1):
   /// it verifies or rejects an order and takes no other Logistics action.
   QC
+  /// The client's MIS role ("CRM Users and Permissions", B2A / ADR-0102). Until its permissions are
+  /// approved (B2B) it reaches no route: RolesGuard admits only the sales roles on a route without
+  /// @Roles(), no @Roles() names it, and every scope helper returns no rows for it.
+  MIS
 }
 
 /// The user account (AUTH-01.1). Stores credentials (email + username + a one-way
@@ -221,6 +225,7 @@ model Role {
 
   users          User[]               @relation("UserOrgRole")
   pipelineGrants PipelinePermission[] @relation("PipelinePermissionRole")
+  permissions    RolePermission[]
 
   /// The tree is read whole, ordered by depth then sibling position; soft delete has no
   /// automatic filter (CLAUDE.md §11) so every query names deletedAt explicitly.
@@ -315,6 +320,35 @@ model LeadFormField {
   /// A section's fields in render order.
   @@index([sectionId, position])
   @@map("lead_form_fields")
+}
+
+/// One module of a role's permission set (client "CRM Users and Permissions", B2A / ADR-0102): the
+/// six actions and the data scope. A module the role may not use has no row. The modules, the
+/// scopes and the actions each module offers come from `src/permissions/permission-catalogue.ts`;
+/// the migration's CHECK constraints repeat the module and scope lists. B2A gives every role exactly
+/// the access its base role has today (`DEFAULT_ROLE_PERMISSIONS`), and the permission guard only
+/// adds a check to the existing role rules, so no access changes.
+model RolePermission {
+  id         String  @id @default(uuid()) @db.Uuid
+  roleId     String  @map("role_id") @db.Uuid
+  module     String  @db.VarChar(40)
+  canView    Boolean @default(false) @map("can_view")
+  canCreate  Boolean @default(false) @map("can_create")
+  canEdit    Boolean @default(false) @map("can_edit")
+  canDelete  Boolean @default(false) @map("can_delete")
+  canApprove Boolean @default(false) @map("can_approve")
+  canExport  Boolean @default(false) @map("can_export")
+  /// OWN | TEAM | ASSIGNED | ALL. Recorded, not applied yet: the data filters still follow the
+  /// internal role (B2A changes no filter).
+  scope      String  @db.VarChar(16)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, module])
+  @@map("role_permissions")
 }
 
 /// One row of the wizard's User Permissions matrix: what `userId` may do in `module`.

@@ -8,6 +8,7 @@ import {
   LeadsByStatusSummaryResponse,
 } from './dto/leads-by-status-response.dto';
 import { AuditedExport } from '../audit/audited-export';
+import { RequirePermission } from '../permissions/require-permission.decorator';
 
 /**
  * The Leads By Status report's HTTP surface (RPT-02.3). Thin by design: the DTO validates the
@@ -19,6 +20,7 @@ export class LeadsByStatusController {
   constructor(private readonly leadsByStatus: LeadsByStatusReportService) {}
 
   /** GET /api/reports/leads/by-status — one scoped page of leads (detailed). */
+  @RequirePermission('reports', 'view')
   @Get()
   list(
     @Query() query: LeadsByStatusQueryDto,
@@ -27,6 +29,7 @@ export class LeadsByStatusController {
   }
 
   /** GET /api/reports/leads/by-status/summary — lead counts per status (+ chart data). */
+  @RequirePermission('reports', 'view')
   @Get('summary')
   summary(
     @Query() query: LeadsByStatusQueryDto,
@@ -35,12 +38,14 @@ export class LeadsByStatusController {
   }
 
   /** GET /api/reports/leads/by-status/filter-options — the team values the filter offers. */
+  @RequirePermission('reports', 'view')
   @Get('filter-options')
   filterOptions(): Promise<LeadsByStatusFilterOptions> {
     return this.leadsByStatus.filterOptions();
   }
 
   /** GET /api/reports/leads/by-status/export — the same scoped set as a CSV download. */
+  @RequirePermission('reports', 'export')
   @Get('export')
   @AuditedExport('reports.leads-by-status.export')
   export(

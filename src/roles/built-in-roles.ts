@@ -1,4 +1,6 @@
 import { Prisma, UserRole } from '../generated/prisma/client';
+import { DEFAULT_ROLE_PERMISSIONS } from '../permissions/default-role-permissions';
+import { grantToRow } from '../permissions/effective-permissions';
 
 /**
  * The built-in roles (ADR-0055, ADR-0101): one per internal role, the AUTH-01.1 user types and the
@@ -28,6 +30,8 @@ export const BUILT_IN_ROLES: readonly {
     name: 'QC',
     parentKey: UserRole.LOGISTICS_MANAGER,
   },
+  // The client's MIS role (B2A / ADR-0102): created holding nothing, and assigned to no one.
+  { key: UserRole.MIS, name: 'MIS' },
 ];
 
 export interface BuiltInSeedResult {
@@ -40,13 +44,14 @@ export interface BuiltInSeedResult {
 
 /**
  * Creates each missing built-in role and changes nothing else. A built-in found by its key keeps
- * its id, name, base role, parent, position and deletion state, so its members and the admin's
- * hierarchy survive any number of runs. A name already taken by a role without the key (a custom
- * role, or a built-in re-based before ADR-0101) is reported, never adopted or altered — the
- * unique name would refuse a duplicate anyway.
+ * its id, name, base role, parent, position, deletion state and grants, so its members and the
+ * admin's hierarchy survive any number of runs. A name already taken by a role without the key (a
+ * custom role, or a built-in re-based before ADR-0101) is reported, never adopted or altered — the
+ * unique name would refuse a duplicate anyway. A built-in it creates gets its default grants
+ * (ADR-0102); MIS has none.
  */
 export async function seedBuiltInRoles(
-  client: Pick<Prisma.TransactionClient, 'role'>,
+  client: Pick<Prisma.TransactionClient, 'role' | 'rolePermission'>,
 ): Promise<BuiltInSeedResult> {
   const result: BuiltInSeedResult = { created: [], kept: [], skipped: [] };
 
@@ -76,7 +81,7 @@ export async function seedBuiltInRoles(
           select: { id: true },
         })
       : null;
-    await client.role.create({
+    const created = await client.role.create({
       data: {
         name: role.name,
         baseRole: role.key,
@@ -85,6 +90,15 @@ export async function seedBuiltInRoles(
       },
       select: { id: true },
     });
+    const grants = DEFAULT_ROLE_PERMISSIONS[role.key];
+    if (grants.length > 0) {
+      await client.rolePermission.createMany({
+        data: grants.map((grant) => ({
+          roleId: created.id,
+          ...grantToRow(grant),
+        })),
+      });
+    }
     result.created.push(role.key);
   }
 

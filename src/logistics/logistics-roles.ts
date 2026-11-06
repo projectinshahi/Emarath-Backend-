@@ -208,5 +208,9 @@ export function logisticsOrderScopeWhere(
 
     case UserRole.ACCOUNTS_EXECUTIVE:
       return { status: LogisticsStatus.DELIVERED };
+
+    // No order until MIS's permissions are approved (ADR-0102).
+    case UserRole.MIS:
+      return { id: { in: [] } };
   }
 }

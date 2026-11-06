@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import { LeadsExportService } from './leads-export.service';
 import { ExportLeadsQueryDto } from './dto/export-leads-query.dto';
 import { AuditedExport } from '../../audit/audited-export';
+import { RequirePermission } from '../../permissions/require-permission.decorator';
 
 /**
  * Lead export (LEAD-08.1), at `GET /api/leads/export`.
@@ -15,6 +16,7 @@ import { AuditedExport } from '../../audit/audited-export';
 export class LeadsExportController {
   constructor(private readonly service: LeadsExportService) {}
 
+  @RequirePermission('leads', 'export')
   @Get()
   @AuditedExport('leads.export')
   export(

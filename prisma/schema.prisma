@@ -156,32 +156,34 @@ model User {
 
   /// Settings > Users & Access: organisational role, reporting line, assigned lead
   /// form and the per-module permission matrix.
-  orgRole               Role?                  @relation("UserOrgRole", fields: [roleId], references: [id], onDelete: Restrict)
-  reportingTo           User?                  @relation("UserReportingTo", fields: [reportingToId], references: [id], onDelete: SetNull)
-  reports               User[]                 @relation("UserReportingTo")
+  orgRole                Role?                       @relation("UserOrgRole", fields: [roleId], references: [id], onDelete: Restrict)
+  reportingTo            User?                       @relation("UserReportingTo", fields: [reportingToId], references: [id], onDelete: SetNull)
+  reports                User[]                      @relation("UserReportingTo")
   /// Roles this user authored — surfaced by the Roles & Permissions info popover.
-  rolesCreated          Role[]                 @relation("RoleCreatedBy")
-  categoriesCreated     Category[]             @relation("CategoryCreatedBy")
+  rolesCreated           Role[]                      @relation("RoleCreatedBy")
+  categoriesCreated      Category[]                  @relation("CategoryCreatedBy")
   /// Duplicate enquiries this user attempted that Block mode refused.
-  blockedEnquiries      BlockedEnquiry[]       @relation("BlockedEnquiryBlockedBy")
+  blockedEnquiries       BlockedEnquiry[]            @relation("BlockedEnquiryBlockedBy")
   /// Lead sources this user added (Settings → Sales & CRM Configuration → Lead Source).
-  leadSourcesCreated    LeadSource[]           @relation("LeadSourceCreatedBy")
+  leadSourcesCreated     LeadSource[]                @relation("LeadSourceCreatedBy")
   /// Settings → Communication → Templates: message templates this user authored.
-  messageTemplates      MessageTemplate[]      @relation("MessageTemplateCreatedBy")
+  messageTemplates       MessageTemplate[]           @relation("MessageTemplateCreatedBy")
   /// Settings → Assignment → Assignment Rules: rules this user authored.
-  assignmentRules       AssignmentRule[]       @relation("AssignmentRuleCreatedBy")
-  pipelinesCreated      Pipeline[]             @relation("PipelineCreatedBy")
+  assignmentRules        AssignmentRule[]            @relation("AssignmentRuleCreatedBy")
+  pipelinesCreated       Pipeline[]                  @relation("PipelineCreatedBy")
   /// Pipelines that reassign their expired leads to this user (wizard step 3).
-  pipelineReassignments Pipeline[]             @relation("PipelineReassignExpiredTo")
-  pipelineGrants        PipelinePermission[]   @relation("PipelinePermissionUser")
-  leadForm              LeadForm?              @relation(fields: [leadFormId], references: [id], onDelete: Restrict)
-  modulePermissions     UserModulePermission[]
+  pipelineReassignments  Pipeline[]                  @relation("PipelineReassignExpiredTo")
+  pipelineGrants         PipelinePermission[]        @relation("PipelinePermissionUser")
+  leadForm               LeadForm?                   @relation(fields: [leadFormId], references: [id], onDelete: Restrict)
+  modulePermissions      UserModulePermission[]
+  /// UPR-1: per-user restrictions on the role's grants (none until an Admin sets one).
+  permissionRestrictions UserPermissionRestriction[]
   /// This user's own Tag Permissions override, if the Admin set one (ADR-0091).
-  tagAccessPolicy       TagAccessPolicy?
+  tagAccessPolicy        TagAccessPolicy?
   /// Changes this user made (ADR-0083).
-  auditEvents           AuditEvent[]           @relation("AuditEventActor")
+  auditEvents            AuditEvent[]                @relation("AuditEventActor")
   /// Leads this user converted into Logistics orders (ADR-0085).
-  convertedOrders       LogisticsOrder[]       @relation("LogisticsOrderConvertedBy")
+  convertedOrders        LogisticsOrder[]            @relation("LogisticsOrderConvertedBy")
 
   @@map("users")
 }
@@ -374,6 +376,37 @@ model UserModulePermission {
 
   @@unique([userId, module])
   @@map("user_module_permissions")
+}
+
+/// A per-user restriction (UPR-1, client Q23b): it can only take access away from what the
+/// user's role grants, never add to it. The table is created empty, so it changes nobody's access
+/// on its own, and nothing reads it to decide access until the resolver change is approved. The
+/// Workpex `user_module_permissions` rows are a different catalogue of grants and are never read
+/// as restrictions.
+model UserPermissionRestriction {
+  id     String @id @default(uuid()) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  /// A module of the client's permission catalogue (`permission-catalogue.ts`), checked in code.
+  module String @db.VarChar(40)
+
+  /// The actions taken away: one flag per action, as `role_permissions` stores the grants.
+  denyView    Boolean @default(false) @map("deny_view")
+  denyCreate  Boolean @default(false) @map("deny_create")
+  denyEdit    Boolean @default(false) @map("deny_edit")
+  denyDelete  Boolean @default(false) @map("deny_delete")
+  denyApprove Boolean @default(false) @map("deny_approve")
+  denyExport  Boolean @default(false) @map("deny_export")
+  /// The widest data scope left: ASSIGNED, OWN, TEAM or ALL, or NONE to remove the module; null
+  /// keeps the role's scope. Checked in code, like `role_permissions.scope`.
+  maxScope    String? @map("max_scope") @db.VarChar(16)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, module])
+  @@map("user_permission_restrictions")
 }
 
 /// A refresh-token session (AUTH-01.3, ADR-0029 §3). The token itself is an opaque
@@ -710,8 +743,8 @@ enum TagAccessMode {
 model TagAccessPolicy {
   id String @id @default(uuid()) @db.Uuid
 
-  team String? @db.VarChar(120)
-  userId     String? @map("user_id") @db.Uuid
+  team   String? @db.VarChar(120)
+  userId String? @map("user_id") @db.Uuid
 
   /// May the holder create tags. Null only on a user override: inherit.
   canCreate Boolean?       @map("can_create")

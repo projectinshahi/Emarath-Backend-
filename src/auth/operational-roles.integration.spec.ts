@@ -118,6 +118,8 @@ const ADMIN_ONLY_CONTROLLERS = new Set([
   // Teams v1: team administration, every route Super Admin only like the member roster.
   'TeamsController',
   'UsersController',
+  // Per-user restrictions (UPR-1): part of team-member administration, every route Admin only.
+  'UserRestrictionsController',
 ]);
 const OPEN_ON_ADMIN_CONTROLLERS = new Set([
   'GET /api/lead-forms/default',

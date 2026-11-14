@@ -159,6 +159,8 @@ GET /api/tags	YY	--	--	--	--	--	--	--	--	--
 GET /api/teams	YY	--	--	--	--	--	--	--	--	--
 GET /api/users	YY	--	--	--	--	--	--	--	--	--
 GET /api/users/:id	YY	--	--	--	--	--	--	--	--	--
+GET /api/users/:id/permissions	YY	--	--	--	--	--	--	--	--	--
+GET /api/users/:id/restrictions	YY	--	--	--	--	--	--	--	--	--
 GET /api/users/lead-forms	YY	--	--	--	--	--	--	--	--	--
 GET /api/users/permission-catalog	YY	--	--	--	--	--	--	--	--	--
 GET /api/users/roles	YY	--	--	--	--	--	--	--	--	--
@@ -260,6 +262,7 @@ PUT /api/settings/sales-crm/duplicate	YY	--	--	--	--	--	--	--	--	--
 PUT /api/settings/sales-crm/general	YY	--	--	--	--	--	--	--	--	--
 PUT /api/tag-access/teams	YY	--	--	--	--	--	--	--	--	--
 PUT /api/tag-access/users/:userId	YY	--	--	--	--	--	--	--	--	--
+PUT /api/users/:id/restrictions	YY	--	--	--	--	--	--	--	--	--
 PUT /api/view-preferences/:viewKey	YY	YY	YY	YY	YY	--	--	--	--	-Y
 PUT /api/view-preferences/kanban-pins	YY	YY	YY	YY	YY	--	--	--	--	--
 PUT /api/view-preferences/lead-aging-thresholds	YY	YY	YY	YY	YY	--	--	--	--	-Y

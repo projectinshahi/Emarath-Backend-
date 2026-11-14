@@ -20,6 +20,11 @@ import {
 } from '../audit/audit-events';
 import { roleHold, type RoleHoldReason } from './role-assignment';
 import {
+  isLastActiveAdmin,
+  LAST_ADMIN_MESSAGE,
+  lockAdminChanges,
+} from './last-admin';
+import {
   lockUser,
   readUserAuditState,
   userChangeEvents,
@@ -317,11 +322,20 @@ export class UsersService {
         ? `${firstName ?? ''} ${lastName ?? ''}`.trim() || existing.name
         : undefined;
 
+    // Deactivating, or moving to a role that is not Admin, can remove the last active Admin
+    // (LA-1): such an edit takes the admin lock first and is decided under it.
+    const removesAdmin =
+      dto.isActive === false ||
+      (baseRole !== undefined && baseRole !== UserRole.SUPERADMIN);
+
     const row = await this.prisma.$transaction(async (tx) => {
-      // The team lock comes before the account's row lock, in the order a team rename takes
-      // them, so an edit and a rename wait for each other instead of deadlocking.
+      // The admin lock comes first, then the team lock before the account's row lock, in the
+      // order a team rename takes them, so these edits wait for each other instead of
+      // deadlocking.
+      if (removesAdmin) await lockAdminChanges(tx);
       if (dto.team) await lockTeams(tx);
       await lockUser(tx, id);
+      if (removesAdmin && (await isLastActiveAdmin(tx, id))) return null;
       const before = await readUserAuditState(tx, id);
       const team = dto.team
         ? await this.teamFor(
@@ -381,6 +395,18 @@ export class UsersService {
         select: USER_DETAIL_SELECT,
       });
     });
+    if (row === null) {
+      return this.refuseLastAdmin(
+        id,
+        'UPDATE_BLOCKED',
+        actorId,
+        'users.update',
+        {
+          ...(dto.isActive === false ? { isActive: false } : {}),
+          ...(baseRole !== undefined ? { roleId: dto.roleId, baseRole } : {}),
+        },
+      );
+    }
 
     // A deactivated account must not keep working on an existing session.
     if (dto.isActive === false) {
@@ -456,15 +482,18 @@ export class UsersService {
     await this.findLive(id);
 
     // Conditional on still being live, so of two concurrent removals one deletes and records,
-    // and the other is the same 404 as removing an account that is already gone.
-    await this.prisma.$transaction(async (tx) => {
+    // and the other is the same 404 as removing an account that is already gone. The last
+    // active Admin is never removed (LA-1): the admin lock comes first, as in an update.
+    const removed = await this.prisma.$transaction(async (tx) => {
+      await lockAdminChanges(tx);
       await lockUser(tx, id);
+      if (await isLastActiveAdmin(tx, id)) return false;
       const before = await readUserAuditState(tx, id);
-      const removed = await tx.user.updateMany({
+      const deleted = await tx.user.updateMany({
         where: { id, deletedAt: null },
         data: { deletedAt: new Date() },
       });
-      if (removed.count !== 1) {
+      if (deleted.count !== 1) {
         throw new NotFoundException('Team member not found.');
       }
       await recordAuditEvents(tx, [
@@ -472,7 +501,16 @@ export class UsersService {
           before,
         }),
       ]);
+      return true;
     });
+    if (!removed) {
+      return this.refuseLastAdmin(
+        id,
+        'DELETE_BLOCKED',
+        actorId,
+        'users.delete',
+      );
+    }
     await this.refreshTokens.revokeAllForUser(id);
 
     return { id };
@@ -537,6 +575,25 @@ export class UsersService {
     const team = (await findTeamLabel(tx, normalized)) ?? normalized;
     if (team !== current) assertTeamMemberRole(role, name);
     return team;
+  }
+
+  /**
+   * Refuses (409) a change that would leave no active Admin (LA-1), recording it on the account
+   * after the fact like a refused role edit (ADR-0101): nothing changed, and an audit outage never
+   * turns the refusal into another answer. `requested` holds codes and ids only.
+   */
+  private async refuseLastAdmin(
+    id: string,
+    action: 'UPDATE_BLOCKED' | 'DELETE_BLOCKED',
+    actorId: string,
+    source: string,
+    requested?: Prisma.InputJsonObject,
+  ): Promise<never> {
+    await recordAfterEffect(this.prisma, this.logger, {
+      ...userEvent(id, action, userActor({ id: actorId }), source),
+      metadata: { reason: 'LAST_ADMIN', ...(requested ? { requested } : {}) },
+    });
+    throw new ConflictException(LAST_ADMIN_MESSAGE);
   }
 
   /**

@@ -81,6 +81,10 @@ node test/harness/mis-scope.cjs --api http://127.0.0.1:5092/api --accounts "$T/a
 node test/harness/role-assignment.cjs --api http://127.0.0.1:5091/api --accounts "$T/accounts.json" \
   --server "$SRV" --db <the served clone> --out "$T/role-assignment.json"
 
+# 9. The last active Admin (LA-1): forced two-session races and staggered starts, on a fresh clone.
+node test/harness/last-admin.cjs --api http://127.0.0.1:5091/api --accounts "$T/accounts.json" \
+  --server "$SRV" --db <the served clone> --out "$T/last-admin.json" --rounds 3
+
 # Clean up (unlinks the node_modules junction before deleting).
 node test/harness/build.cjs --out "$T/build" --clean
 ```
@@ -101,6 +105,7 @@ node test/harness/build.cjs --out "$T/build" --clean
 | `mis-fixtures.sql`    | Fixed-id business rows for R1: open, restricted and archived leads, orders in every status, payments, calls with recording links, audit events, another user's saved filter                                                      |
 | `mis-scope.cjs`       | MIS checks on those rows: reads in scope, restricted/archived hidden, totals = exports, no recording link, writes refused, own preferences only, every business table unchanged (`--mode shadow` expects MIS refused everywhere) |
 | `role-assignment.cjs` | Held roles (RA-1): MIS-based and BDM roles listed but marked, a new assignment refused (400) and recorded on the role with codes only, a current holder kept, other assignments unchanged                                        |
+| `last-admin.cjs`      | The last active Admin (LA-1): two Admins removing each other, forced to wait inside PostgreSQL and then released, and staggered; exactly one succeeds, the other is a recorded 409, one active Admin always remains              |
 
 **What a status means:**
 

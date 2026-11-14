@@ -121,7 +121,7 @@ function makeService(actorId = ACTOR) {
   const tx = {
     $queryRaw: queryRaw,
     $executeRaw: executeRaw,
-    user: { create, update, updateMany, findUniqueOrThrow, findFirst },
+    user: { create, update, updateMany, findUniqueOrThrow, findFirst, count },
     // The assigned role, re-read after the write (ADR-0101).
     role: { findFirst: roleFindFirst },
     userModulePermission: {
@@ -1245,5 +1245,231 @@ describe('UsersService — held roles are not assignable (RA-1)', () => {
       mocks.service.create({ ...CREATE_DTO, roleId: MIS_ROLE }),
     ).rejects.toThrow(REFUSAL);
     expect(mocks.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('UsersService — the last active Admin (LA-1)', () => {
+  const ADMIN_ROLE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const ADMIN_CUSTOM = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const AGENT_ROLE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const ADMIN_LOCK = 7_201_200;
+  const TEAMS_LOCK = 7_201_100;
+  const REFUSAL = new ConflictException(
+    'At least one active Admin must remain.',
+  );
+  const ACTIVE_ADMIN = {
+    role: UserRole.SUPERADMIN,
+    isActive: true,
+    deletedAt: null,
+  };
+
+  /** An Admin target; `lastAdmin` decides what the count under the lock finds. */
+  function arrange(lastAdmin: boolean) {
+    const mocks = makeService();
+    mocks.findFirst
+      .mockResolvedValueOnce(
+        liveRow({ role: UserRole.SUPERADMIN, roleId: ADMIN_ROLE, team: null }),
+      )
+      .mockResolvedValueOnce({ id: OTHER }); // the target, re-read under the lock
+    mocks.count.mockResolvedValue(lastAdmin ? 0 : 1);
+    mocks.update.mockResolvedValue({ id: OTHER });
+    mocks.findUniqueOrThrow.mockResolvedValue(
+      detailRow({ role: UserRole.SUPERADMIN }),
+    );
+    return mocks;
+  }
+
+  /** Each advisory lock the transaction took, by its key, in order. */
+  const advisoryKeys = (executeRaw: jest.Mock): unknown[] =>
+    (executeRaw.mock.calls as unknown[][]).map((call) => call[1]);
+
+  it('refuses deactivating the last active Admin: nothing changes, the attempt is recorded', async () => {
+    const mocks = arrange(true);
+
+    await expect(
+      mocks.service.update(OTHER, { isActive: false }),
+    ).rejects.toThrow(REFUSAL);
+
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.revokeAllForUser).not.toHaveBeenCalled();
+    expect(auditRows(mocks.auditCreateMany)).toEqual([
+      {
+        entityType: 'USER',
+        entityId: OTHER,
+        leadId: null,
+        action: 'UPDATE_BLOCKED',
+        actorType: 'USER',
+        actorId: ACTOR,
+        source: 'users.update',
+        before: undefined,
+        after: undefined,
+        metadata: { reason: 'LAST_ADMIN', requested: { isActive: false } },
+      },
+    ]);
+  });
+
+  it('refuses moving the last active Admin to a role that is not Admin', async () => {
+    const mocks = arrange(true);
+    mocks.roleFindFirst.mockResolvedValue({
+      baseRole: UserRole.SALES_AGENT,
+      systemKey: 'SALES_AGENT',
+    });
+
+    await expect(
+      mocks.service.update(OTHER, { roleId: AGENT_ROLE }),
+    ).rejects.toThrow(REFUSAL);
+
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(auditRows(mocks.auditCreateMany)).toEqual([
+      expect.objectContaining({
+        action: 'UPDATE_BLOCKED',
+        metadata: {
+          reason: 'LAST_ADMIN',
+          requested: { roleId: AGENT_ROLE, baseRole: UserRole.SALES_AGENT },
+        },
+      }),
+    ]);
+  });
+
+  it('refuses deleting the last active Admin: nothing is deleted, sessions stay', async () => {
+    const mocks = arrange(true);
+
+    await expect(mocks.service.remove(OTHER)).rejects.toThrow(REFUSAL);
+
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.revokeAllForUser).not.toHaveBeenCalled();
+    expect(auditRows(mocks.auditCreateMany)).toEqual([
+      expect.objectContaining({
+        entityType: 'USER',
+        entityId: OTHER,
+        action: 'DELETE_BLOCKED',
+        actorId: ACTOR,
+        source: 'users.delete',
+        metadata: { reason: 'LAST_ADMIN' },
+      }),
+    ]);
+  });
+
+  it('counts only the live, active Admins other than the target, under the lock', async () => {
+    const mocks = arrange(true);
+
+    await expect(
+      mocks.service.update(OTHER, { isActive: false }),
+    ).rejects.toThrow(REFUSAL);
+
+    expect(mocks.findFirst).toHaveBeenLastCalledWith({
+      where: { id: OTHER, ...ACTIVE_ADMIN },
+      select: { id: true },
+    });
+    expect(mocks.count).toHaveBeenCalledWith({
+      where: { ...ACTIVE_ADMIN, id: { not: OTHER } },
+    });
+    expect(advisoryKeys(mocks.executeRaw)).toEqual([ADMIN_LOCK]);
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.queryRaw.mock.invocationCallOrder[0],
+    );
+    expect(mocks.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.count.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('lets an Admin be deactivated, demoted or deleted while another active Admin remains', async () => {
+    const deactivate = arrange(false);
+    await deactivate.service.update(OTHER, { isActive: false });
+    expect(deactivate.update).toHaveBeenCalledTimes(1);
+    expect(deactivate.revokeAllForUser).toHaveBeenCalledWith(OTHER);
+
+    const demote = arrange(false);
+    demote.roleFindFirst.mockResolvedValue({
+      baseRole: UserRole.SALES_AGENT,
+      systemKey: 'SALES_AGENT',
+    });
+    await demote.service.update(OTHER, { roleId: AGENT_ROLE });
+    expect(demote.update).toHaveBeenCalledTimes(1);
+
+    const remove = arrange(false);
+    await remove.service.remove(OTHER);
+    expect(remove.updateMany).toHaveBeenCalledTimes(1);
+    expect(remove.revokeAllForUser).toHaveBeenCalledWith(OTHER);
+
+    for (const mocks of [deactivate, demote, remove]) {
+      expect(
+        auditRows(mocks.auditCreateMany).some((row) =>
+          String(row.action).endsWith('_BLOCKED'),
+        ),
+      ).toBe(false);
+    }
+  });
+
+  it('does not count when the target is not an active Admin', async () => {
+    const mocks = makeService();
+    mocks.findFirst
+      .mockResolvedValueOnce(liveRow())
+      .mockResolvedValueOnce(null); // not an active Admin
+    mocks.update.mockResolvedValue({ id: OTHER });
+    mocks.findUniqueOrThrow.mockResolvedValue(detailRow());
+
+    await mocks.service.update(OTHER, { isActive: false });
+
+    expect(mocks.count).not.toHaveBeenCalled();
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes the admin lock first, then the team lock, then the account lock', async () => {
+    const mocks = makeService();
+    mocks.findFirst.mockImplementation(
+      (args: { where: Record<string, unknown> }) =>
+        Promise.resolve(
+          args.where.team !== undefined
+            ? { team: 'Sales' } // the team label lookup
+            : args.where.role === UserRole.SUPERADMIN
+              ? null // the target is not an Admin
+              : liveRow(),
+        ),
+    );
+    mocks.update.mockResolvedValue({ id: OTHER });
+    mocks.findUniqueOrThrow.mockResolvedValue(detailRow());
+
+    await mocks.service.update(OTHER, { isActive: false, team: 'Sales' });
+
+    expect(advisoryKeys(mocks.executeRaw)).toEqual([ADMIN_LOCK, TEAMS_LOCK]);
+    expect(mocks.executeRaw.mock.invocationCallOrder[1]).toBeLessThan(
+      mocks.queryRaw.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('leaves an ordinary edit, and a move between Admin-based roles, without the admin lock', async () => {
+    const edit = arrange(true);
+    await edit.service.update(OTHER, { jobTitle: 'Head of Ops' });
+    expect(advisoryKeys(edit.executeRaw)).not.toContain(ADMIN_LOCK);
+    expect(edit.count).not.toHaveBeenCalled();
+
+    const toCustomAdmin = arrange(true);
+    toCustomAdmin.roleFindFirst.mockResolvedValue({
+      baseRole: UserRole.SUPERADMIN,
+      systemKey: null,
+    });
+    await toCustomAdmin.service.update(OTHER, { roleId: ADMIN_CUSTOM });
+    expect(advisoryKeys(toCustomAdmin.executeRaw)).not.toContain(ADMIN_LOCK);
+    expect(toCustomAdmin.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes the admin lock on every delete', async () => {
+    const mocks = arrange(false);
+
+    await mocks.service.remove(OTHER);
+
+    expect(advisoryKeys(mocks.executeRaw)).toEqual([ADMIN_LOCK]);
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.queryRaw.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('still refuses (409) when the refusal cannot be recorded', async () => {
+    const mocks = arrange(true);
+    mocks.auditCreateMany.mockRejectedValue(new Error('audit store down'));
+
+    await expect(mocks.service.remove(OTHER)).rejects.toThrow(REFUSAL);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 });

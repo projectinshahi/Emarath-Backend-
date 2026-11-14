@@ -274,6 +274,14 @@ export class UpdateUserDto extends TeamMemberConfigDto {
   @Matches(/^\d{6,20}$/, { message: 'A valid phone number is required.' })
   @IsOptional()
   phone?: string | null;
+
+  /** Why the account is deactivated (UM-4). Kept only in the DEACTIVATED audit event. */
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty({ message: 'The deactivation reason cannot be empty.' })
+  @MaxLength(500)
+  @IsOptional()
+  deactivationReason?: string;
 }
 
 /** Set another user's password (the roster's Change Password action). */

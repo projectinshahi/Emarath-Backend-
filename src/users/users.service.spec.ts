@@ -717,6 +717,37 @@ describe('UsersService — history (AUD-01)', () => {
     ]);
   });
 
+  it('keeps the deactivation reason in the DEACTIVATED event (UM-4)', async () => {
+    const mocks = makeService();
+    mocks.findFirst.mockResolvedValue(liveRow());
+    mocks.findUniqueOrThrow
+      .mockResolvedValueOnce(detailRow())
+      .mockResolvedValueOnce(detailRow({ isActive: false }))
+      .mockResolvedValue(detailRow({ isActive: false }));
+
+    await mocks.service.update(OTHER, {
+      isActive: false,
+      deactivationReason: 'Left the company',
+    });
+
+    expect(auditRows(mocks.auditCreateMany)).toEqual([
+      expect.objectContaining({
+        action: 'DEACTIVATED',
+        metadata: { reason: 'Left the company' },
+      }),
+    ]);
+  });
+
+  it('refuses a deactivation reason on an edit that does not deactivate, before writing', async () => {
+    const mocks = makeService();
+    mocks.findFirst.mockResolvedValue(liveRow());
+
+    await expect(
+      mocks.service.update(OTHER, { jobTitle: 'BDE', deactivationReason: 'x' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
   it('records nothing for an edit that changes nothing', async () => {
     const mocks = makeService();
     mocks.findFirst.mockResolvedValue(liveRow());

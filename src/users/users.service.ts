@@ -286,6 +286,11 @@ export class UsersService {
     if (id === actorId && dto.isActive === false) {
       throw new BadRequestException('You cannot deactivate your own account.');
     }
+    if (dto.deactivationReason !== undefined && dto.isActive !== false) {
+      throw new BadRequestException(
+        'A deactivation reason is given only when deactivating.',
+      );
+    }
     if (
       id === actorId &&
       dto.roleId !== undefined &&
@@ -387,6 +392,10 @@ export class UsersService {
         await readUserAuditState(tx, id),
         userActor({ id: actorId }),
         'users.update',
+      ).map((event) =>
+        event.action === 'DEACTIVATED' && dto.deactivationReason
+          ? { ...event, metadata: { reason: dto.deactivationReason } }
+          : event,
       );
       if (events.length > 0) await recordAuditEvents(tx, events);
 

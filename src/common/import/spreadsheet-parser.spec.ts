@@ -179,12 +179,20 @@ describe('parseSpreadsheet — the size of the work, not only of the bytes', () 
         () => alphabet[Math.floor(random() * alphabet.length)],
       ).join('');
       let sheet: ExcelJS.Worksheet;
+      // ExcelJS refuses about half of these texts by throwing, and the error is discarded unread.
+      // Under Jest every captured stack is formatted through source maps (about 3 ms per refusal),
+      // which alone pushed the 1,500 reads past the default timeout. No stack is captured while
+      // ExcelJS reads; the assertions below run with the usual limit.
+      const stackTraceLimit = Error.stackTraceLimit;
+      Error.stackTraceLimit = 0;
       try {
         sheet = await new ExcelJS.Workbook().csv.read(Readable.from([text]), {
           map: (value: string) => value,
         });
       } catch {
         continue; // ExcelJS refused it: nothing was built.
+      } finally {
+        Error.stackTraceLimit = stackTraceLimit;
       }
       compared++;
       const { lineBreaks, widest } = csvShape(Buffer.from(text));

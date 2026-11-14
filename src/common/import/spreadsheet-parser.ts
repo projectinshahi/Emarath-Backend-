@@ -217,7 +217,9 @@ export function csvShape(buffer: Buffer): {
       field = 'text';
     }
     if (byte === 0x2c) {
-      widest = Math.max(widest, ++columns);
+      // A comparison, not Math.max: a global looked up once per comma is the whole cost of this
+      // loop inside a sandboxed context such as Jest's (a million commas took over a second there).
+      if (++columns > widest) widest = columns;
       field = 'start';
     } else if (byte === 0x0d || byte === 0x0a) {
       if (byte === 0x0d || !afterCarriageReturn) lineBreaks++;

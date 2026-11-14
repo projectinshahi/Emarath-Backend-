@@ -17,13 +17,18 @@ export const AUDIT_LOG_MAX_PAGE = 1000;
 
 /**
  * The administrator's audit log (AUD-02): every recorded change, newest first, narrowed by
- * record type, by who made it and by a `[from, to)` window of ISO instants — the browser sends
+ * record type (and within it one record, for a person's or a role's history), by who made it and
+ * by a `[from, to)` window of ISO instants — the browser sends
  * its own day edges, as every date filter here does (ADR-0089).
  */
 export class ListAuditLogDto {
   @IsOptional()
   @IsIn(AUDIT_ENTITY_TYPES, { message: 'entityType must be a recorded type' })
   entityType?: string;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'entityId must be a record id' })
+  entityId?: string;
 
   @IsOptional()
   @IsUUID('all', { message: 'actorId must be a user id' })

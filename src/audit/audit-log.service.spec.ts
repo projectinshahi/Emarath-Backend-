@@ -159,6 +159,24 @@ describe('AuditLogService.list (AUD-02)', () => {
     });
   });
 
+  it('narrows to one record of a type: a person’s or a role’s history', async () => {
+    const { service, findMany } = makeService();
+
+    await service.list(query({ entityType: 'USER', entityId: USER }), VIEWER);
+
+    const [{ where }] = findMany.mock.calls[0] as [{ where: unknown }];
+    expect(where).toEqual({ entityType: 'USER', entityId: USER });
+  });
+
+  it('refuses a record without its type, before reading anything', async () => {
+    const { service, findMany } = makeService();
+
+    await expect(
+      service.list(query({ entityId: USER }), VIEWER),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
   it('takes an open-ended window', async () => {
     const { service, findMany } = makeService();
 
@@ -435,9 +453,10 @@ describe('ListAuditLogDto', () => {
     expect(dto.size).toBe(25);
   });
 
-  it('accepts every recorded type, a user id and ISO instants', async () => {
+  it('accepts every recorded type, a record id, a user id and ISO instants', async () => {
     const { errors } = await check({
       entityType: 'EXPORT',
+      entityId: LEAD,
       actorId: USER,
       from: '2026-10-01T00:00:00.000Z',
       to: '2026-10-02',
@@ -450,6 +469,7 @@ describe('ListAuditLogDto', () => {
   it.each([
     [{ entityType: 'PASSWORD' }, 'entityType'],
     [{ actorId: 'not-a-uuid' }, 'actorId'],
+    [{ entityId: 'not-a-uuid' }, 'entityId'],
     [{ from: 'yesterday' }, 'from'],
     [{ to: '2026-02-30' }, 'to'],
     [{ page: '0' }, 'page'],

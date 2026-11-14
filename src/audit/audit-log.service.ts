@@ -85,11 +85,16 @@ export class AuditLogService {
     if (from && to && from >= to) {
       throw new BadRequestException('The end must be after the start.');
     }
+    // The (entity_type, entity_id) index serves one record's history; an id alone would scan.
+    if (query.entityId && !query.entityType) {
+      throw new BadRequestException('Choose the record type with the record.');
+    }
 
     // ponytail: newest-first over the whole table sorts every match (only actor and type have
     // an index that leads with them); add an index on created_at once the log reaches millions.
     const where: Prisma.AuditEventWhereInput = {
       entityType: query.entityType,
+      entityId: query.entityId,
       actorId: query.actorId,
       ...(from || to ? { createdAt: { gte: from, lt: to } } : {}),
       ...(await this.hiddenLeadEvents(viewer)),

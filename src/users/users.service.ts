@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
@@ -11,7 +12,13 @@ import { CurrentUserService } from '../auth/current-user';
 import { RefreshTokenService } from '../auth/refresh-token.service';
 import { StorageService } from '../storage/storage.service';
 import { extensionOf } from '../storage/storage-policy';
-import { recordAuditEvents, userActor } from '../audit/audit-events';
+import {
+  type AuditActor,
+  recordAfterEffect,
+  recordAuditEvents,
+  userActor,
+} from '../audit/audit-events';
+import { roleHold, type RoleHoldReason } from './role-assignment';
 import {
   lockUser,
   readUserAuditState,
@@ -41,6 +48,16 @@ const BCRYPT_ROUNDS = 10;
 /** The reference's profile-picture rule: PNG/JPG up to 5MB. */
 export const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 const AVATAR_EXTENSIONS = new Set(['png', 'jpg', 'jpeg']);
+
+/** A named role as the member wizard and the pipeline wizard list it. */
+export interface RoleOption {
+  id: string;
+  name: string;
+  baseRole: UserRole;
+  /** False while the role may not be given to an account (RA-1); the role itself is unchanged. */
+  assignable: boolean;
+  holdReason: RoleHoldReason | null;
+}
 
 /**
  * Columns the roster returns. `passwordHash` is not listed, so no response built from
@@ -103,6 +120,8 @@ type UserDetailRow = Prisma.UserGetPayload<{
  */
 @Injectable()
 export class UsersService {
+  private readonly logger = new Logger(UsersService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly refreshTokens: RefreshTokenService,
@@ -147,12 +166,19 @@ export class UsersService {
     };
   }
 
-  /** The wizard's Role dropdown: the live named roles, built-ins first-seeded order. */
-  roles(): Promise<{ id: string; name: string; baseRole: UserRole }[]> {
-    return this.prisma.role.findMany({
+  /**
+   * The wizard's Role dropdown: the live named roles, built-ins first-seeded order. A held role
+   * (RA-1) is still listed, marked, because the pipeline wizard grants access from this list.
+   */
+  async roles(): Promise<RoleOption[]> {
+    const rows = await this.prisma.role.findMany({
       where: { deletedAt: null },
-      select: { id: true, name: true, baseRole: true },
+      select: { id: true, name: true, baseRole: true, systemKey: true },
       orderBy: { createdAt: 'asc' },
+    });
+    return rows.map(({ systemKey, ...row }) => {
+      const holdReason = roleHold({ baseRole: row.baseRole, systemKey });
+      return { ...row, assignable: holdReason === null, holdReason };
     });
   }
 
@@ -187,9 +213,14 @@ export class UsersService {
     const name = `${dto.firstName} ${dto.lastName}`.trim();
 
     await this.assertCredentialsFree(dto.email, username);
-    const baseRole = await this.resolveBaseRole(dto.roleId);
-    await this.validateConfig(dto, null);
     const actor = userActor(await this.currentUser.resolve());
+    const baseRole = await this.resolveAssignableRole(
+      dto.roleId,
+      actor,
+      'users.create',
+      null,
+    );
+    await this.validateConfig(dto, null);
 
     const row = await this.prisma.$transaction(async (tx) => {
       let team: string | null = null;
@@ -264,10 +295,16 @@ export class UsersService {
 
     // The internal role follows the named role only when the edit picks another one (ADR-0101):
     // the wizard re-sends the current role on every save, and re-reading it would silently move
-    // a member whose role was re-pointed before roles with members were frozen.
+    // a member whose role was re-pointed before roles with members were frozen. For the same
+    // reason only a change of role meets the hold (RA-1): a member keeps a role they already hold.
     const baseRole =
       dto.roleId !== undefined && dto.roleId !== existing.roleId
-        ? await this.resolveBaseRole(dto.roleId)
+        ? await this.resolveAssignableRole(
+            dto.roleId,
+            userActor({ id: actorId }),
+            'users.update',
+            id,
+          )
         : undefined;
     await this.validateConfig(dto, id);
 
@@ -502,13 +539,36 @@ export class UsersService {
     return team;
   }
 
-  /** A named role must exist and be live; its baseRole is what authorization stores. */
-  private async resolveBaseRole(roleId: string): Promise<UserRole> {
+  /**
+   * A named role must exist and be live; its baseRole is what authorization stores. A held role
+   * (RA-1) is refused, and the attempt is recorded on the role after the fact, like a refused role
+   * edit (ADR-0101): nothing changed, and an audit outage never turns the refusal into another
+   * answer. The event carries codes and ids only, never what the form held about the person.
+   */
+  private async resolveAssignableRole(
+    roleId: string,
+    actor: AuditActor,
+    source: string,
+    userId: string | null,
+  ): Promise<UserRole> {
     const role = await this.prisma.role.findFirst({
       where: { id: roleId, deletedAt: null },
-      select: { baseRole: true },
+      select: { baseRole: true, systemKey: true },
     });
     if (!role) throw new BadRequestException('That role does not exist.');
+    const hold = roleHold(role);
+    if (hold) {
+      await recordAfterEffect(this.prisma, this.logger, {
+        entityType: 'ROLE',
+        entityId: roleId,
+        leadId: null,
+        action: 'ASSIGN_BLOCKED',
+        actor,
+        source,
+        metadata: { reason: 'ROLE_HELD', hold, ...(userId ? { userId } : {}) },
+      });
+      throw new BadRequestException('This role cannot be assigned yet.');
+    }
     return role.baseRole;
   }
 

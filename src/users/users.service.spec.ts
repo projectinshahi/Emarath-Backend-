@@ -82,6 +82,7 @@ function makeService(actorId = ACTOR) {
   const update = jest.fn();
   const findUniqueOrThrow = jest.fn();
   const roleFindFirst = jest.fn();
+  const roleFindMany = jest.fn();
   const leadFormFindFirst = jest.fn();
   // Pipelines are a managed catalogue now (ADR-0059), so the wizard's grants are checked
   // against the table. The mock answers with whichever requested names actually exist.
@@ -140,7 +141,7 @@ function makeService(actorId = ACTOR) {
       updateMany,
       findUniqueOrThrow,
     },
-    role: { findFirst: roleFindFirst },
+    role: { findFirst: roleFindFirst, findMany: roleFindMany },
     leadForm: { findFirst: leadFormFindFirst },
     pipeline: { findMany: pipelineFindMany },
     userModulePermission: {
@@ -175,6 +176,7 @@ function makeService(actorId = ACTOR) {
     update,
     findUniqueOrThrow,
     roleFindFirst,
+    roleFindMany,
     leadFormFindFirst,
     pipelineFindMany,
     permissionDeleteMany,
@@ -1016,5 +1018,232 @@ describe('UsersService — role assignment and a role re-pointed meanwhile (ADR-
       mocks.service.create({ ...CREATE_DTO }),
     ).rejects.toBeInstanceOf(ConflictException);
     expect(mocks.auditCreateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('UsersService — held roles are not assignable (RA-1)', () => {
+  const MIS_ROLE = '66666666-6666-4666-8666-666666666666';
+  const MIS_CUSTOM = '77777777-7777-4777-8777-777777777777';
+  const BDM_ROLE = '88888888-8888-4888-8888-888888888888';
+  const NEW_ROLE = '99999999-9999-4999-8999-999999999999';
+  const REFUSAL = new BadRequestException('This role cannot be assigned yet.');
+
+  const HELD = [
+    [
+      'the MIS built-in',
+      MIS_ROLE,
+      { baseRole: UserRole.MIS, systemKey: 'MIS' },
+      'MIS_NOT_ACTIVATED',
+    ],
+    [
+      'a custom MIS-based role',
+      MIS_CUSTOM,
+      { baseRole: UserRole.MIS, systemKey: null },
+      'MIS_NOT_ACTIVATED',
+    ],
+    [
+      'the BDM built-in',
+      BDM_ROLE,
+      { baseRole: UserRole.SALES_MANAGER, systemKey: 'BDM' },
+      'BDM_NOT_RELEASED',
+    ],
+  ] as const;
+
+  it('lists every live role, held ones included, each marked with its hold', async () => {
+    const mocks = makeService();
+    mocks.roleFindMany.mockResolvedValue([
+      {
+        id: ROLE_ID,
+        name: 'Sales Agent',
+        baseRole: UserRole.SALES_AGENT,
+        systemKey: 'SALES_AGENT',
+      },
+      { id: MIS_ROLE, name: 'MIS', baseRole: UserRole.MIS, systemKey: 'MIS' },
+      {
+        id: MIS_CUSTOM,
+        name: 'Reporting',
+        baseRole: UserRole.MIS,
+        systemKey: null,
+      },
+      {
+        id: BDM_ROLE,
+        name: 'BDM',
+        baseRole: UserRole.SALES_MANAGER,
+        systemKey: 'BDM',
+      },
+    ]);
+
+    await expect(mocks.service.roles()).resolves.toEqual([
+      {
+        id: ROLE_ID,
+        name: 'Sales Agent',
+        baseRole: UserRole.SALES_AGENT,
+        assignable: true,
+        holdReason: null,
+      },
+      {
+        id: MIS_ROLE,
+        name: 'MIS',
+        baseRole: UserRole.MIS,
+        assignable: false,
+        holdReason: 'MIS_NOT_ACTIVATED',
+      },
+      {
+        id: MIS_CUSTOM,
+        name: 'Reporting',
+        baseRole: UserRole.MIS,
+        assignable: false,
+        holdReason: 'MIS_NOT_ACTIVATED',
+      },
+      {
+        id: BDM_ROLE,
+        name: 'BDM',
+        baseRole: UserRole.SALES_MANAGER,
+        assignable: false,
+        holdReason: 'BDM_NOT_RELEASED',
+      },
+    ]);
+    expect(mocks.roleFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { deletedAt: null } }),
+    );
+  });
+
+  it.each(HELD)(
+    'refuses a new member with %s (400): nothing is created, the refusal is recorded on the role',
+    async (_label, roleId, role, hold) => {
+      const mocks = makeService();
+      mocks.findFirst.mockResolvedValue(null); // no credential clash
+      mocks.roleFindFirst.mockResolvedValue(role);
+      mocks.leadFormFindFirst.mockResolvedValue({ id: FORM_ID });
+
+      await expect(
+        mocks.service.create({ ...CREATE_DTO, roleId }),
+      ).rejects.toThrow(REFUSAL);
+
+      expect(mocks.create).not.toHaveBeenCalled();
+      const rows = auditRows(mocks.auditCreateMany);
+      expect(rows).toEqual([
+        {
+          entityType: 'ROLE',
+          entityId: roleId,
+          leadId: null,
+          action: 'ASSIGN_BLOCKED',
+          actorType: 'USER',
+          actorId: ACTOR,
+          source: 'users.create',
+          before: undefined,
+          after: undefined,
+          metadata: { reason: 'ROLE_HELD', hold },
+        },
+      ]);
+      // Codes and ids only: nothing the form held about the person.
+      const recorded = JSON.stringify(rows);
+      for (const value of [
+        CREATE_DTO.email,
+        CREATE_DTO.phone,
+        CREATE_DTO.firstName,
+        CREATE_DTO.lastName,
+        CREATE_DTO.password,
+      ]) {
+        expect(recorded).not.toContain(value);
+      }
+    },
+  );
+
+  it.each(HELD)(
+    'refuses moving a member to %s (400): nothing changes, the refusal names the account',
+    async (_label, roleId, role, hold) => {
+      const mocks = makeService();
+      mocks.findFirst.mockResolvedValue(liveRow());
+      mocks.roleFindFirst.mockResolvedValue(role);
+
+      await expect(mocks.service.update(OTHER, { roleId })).rejects.toThrow(
+        REFUSAL,
+      );
+
+      expect(mocks.update).not.toHaveBeenCalled();
+      expect(mocks.revokeAllForUser).not.toHaveBeenCalled();
+      expect(auditRows(mocks.auditCreateMany)).toEqual([
+        expect.objectContaining({
+          entityType: 'ROLE',
+          entityId: roleId,
+          action: 'ASSIGN_BLOCKED',
+          actorId: ACTOR,
+          source: 'users.update',
+          metadata: { reason: 'ROLE_HELD', hold, userId: OTHER },
+        }),
+      ]);
+    },
+  );
+
+  it('keeps a member who already holds a held role editable: re-sending it is no assignment', async () => {
+    const mocks = makeService();
+    mocks.findFirst.mockResolvedValue(
+      liveRow({ role: UserRole.MIS, roleId: MIS_ROLE }),
+    );
+    mocks.findUniqueOrThrow.mockResolvedValue(
+      detailRow({ role: UserRole.MIS, roleId: MIS_ROLE }),
+    );
+    mocks.update.mockResolvedValue({ id: OTHER });
+
+    await mocks.service.update(OTHER, {
+      roleId: MIS_ROLE,
+      jobTitle: 'Analyst',
+    });
+
+    expect(mocks.roleFindFirst).not.toHaveBeenCalled();
+    const data = (
+      (mocks.update.mock.calls as unknown[][])[0][0] as {
+        data: Record<string, unknown>;
+      }
+    ).data;
+    expect(data.role).toBeUndefined();
+    expect(data.jobTitle).toBe('Analyst');
+    expect(
+      auditRows(mocks.auditCreateMany).some(
+        (row) => row.action === 'ASSIGN_BLOCKED',
+      ),
+    ).toBe(false);
+  });
+
+  it('still assigns a role that is not held', async () => {
+    const mocks = makeService();
+    mocks.findFirst.mockResolvedValue(liveRow());
+    mocks.findUniqueOrThrow.mockResolvedValue(detailRow());
+    mocks.update.mockResolvedValue({ id: OTHER });
+    mocks.roleFindFirst.mockResolvedValue({
+      id: NEW_ROLE,
+      baseRole: UserRole.SALES_MANAGER,
+      systemKey: 'SALES_MANAGER',
+    });
+
+    await mocks.service.update(OTHER, { roleId: NEW_ROLE });
+
+    const data = (
+      (mocks.update.mock.calls as unknown[][])[0][0] as {
+        data: Record<string, unknown>;
+      }
+    ).data;
+    expect(data.role).toBe(UserRole.SALES_MANAGER);
+    expect(
+      auditRows(mocks.auditCreateMany).some(
+        (row) => row.action === 'ASSIGN_BLOCKED',
+      ),
+    ).toBe(false);
+  });
+
+  it('still refuses (400) when the refusal cannot be recorded', async () => {
+    const mocks = makeService();
+    mocks.findFirst.mockResolvedValue(null);
+    mocks.roleFindFirst.mockResolvedValue({
+      baseRole: UserRole.MIS,
+      systemKey: 'MIS',
+    });
+    mocks.auditCreateMany.mockRejectedValue(new Error('audit store down'));
+
+    await expect(
+      mocks.service.create({ ...CREATE_DTO, roleId: MIS_ROLE }),
+    ).rejects.toThrow(REFUSAL);
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 });

@@ -77,25 +77,30 @@ node test/harness/db.cjs sql --server "$SRV" --db r1_tpl --file test/harness/mis
 #    (serve a fresh clone of r1_tpl per build as in step 4, then)
 node test/harness/mis-scope.cjs --api http://127.0.0.1:5092/api --accounts "$T/accounts.json"   --server "$SRV" --db <the enforce clone> --mode enforce --out "$T/mis-scope-enforce.json"
 
+# 8. Held roles (RA-1): on a fresh clone of harness_tpl, served as in step 4.
+node test/harness/role-assignment.cjs --api http://127.0.0.1:5091/api --accounts "$T/accounts.json" \
+  --server "$SRV" --db <the served clone> --out "$T/role-assignment.json"
+
 # Clean up (unlinks the node_modules junction before deleting).
 node test/harness/build.cjs --out "$T/build" --clean
 ```
 
 ## The tools
 
-| Script             | Does                                                                                                                                                                                                                             |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `local-only.cjs`   | Shared guards: loopback-only URLs, argument parsing, the repo's own `pg`                                                                                                                                                         |
-| `pg-local.cjs`     | Init, start or stop a throwaway PostgreSQL from an `embedded-postgres` package outside the repo                                                                                                                                  |
-| `db.cjs`           | `create` (fresh UTF8 database + every migration), `clone`, `sql`, `fingerprint` (md5 of every table, for "nothing else changed" checks)                                                                                          |
-| `build.cjs`        | Compile to a folder outside the repo (+ an `--enforce` copy); `--clean`                                                                                                                                                          |
-| `fixtures.cjs`     | Built-in roles + one account per internal role, with random throwaway passwords                                                                                                                                                  |
-| `serve.cjs`        | Run a build against a local database with the safety settings above                                                                                                                                                              |
-| `http-matrix.cjs`  | Call every non-public route (except `/auth/*`) as every account; record statuses and, with `--bodies`, 2xx body hashes                                                                                                           |
-| `compare.cjs`      | Diff two matrices; `--expect` makes the approved differences an exact contract                                                                                                                                                   |
-| `net-guard.cjs`    | Preload that refuses non-local connections and logs them (`NET_GUARD_LOG`)                                                                                                                                                       |
-| `mis-fixtures.sql` | Fixed-id business rows for R1: open, restricted and archived leads, orders in every status, payments, calls with recording links, audit events, another user's saved filter                                                      |
-| `mis-scope.cjs`    | MIS checks on those rows: reads in scope, restricted/archived hidden, totals = exports, no recording link, writes refused, own preferences only, every business table unchanged (`--mode shadow` expects MIS refused everywhere) |
+| Script                | Does                                                                                                                                                                                                                             |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `local-only.cjs`      | Shared guards: loopback-only URLs, argument parsing, the repo's own `pg`                                                                                                                                                         |
+| `pg-local.cjs`        | Init, start or stop a throwaway PostgreSQL from an `embedded-postgres` package outside the repo                                                                                                                                  |
+| `db.cjs`              | `create` (fresh UTF8 database + every migration), `clone`, `sql`, `fingerprint` (md5 of every table, for "nothing else changed" checks)                                                                                          |
+| `build.cjs`           | Compile to a folder outside the repo (+ an `--enforce` copy); `--clean`                                                                                                                                                          |
+| `fixtures.cjs`        | Built-in roles + one account per internal role, with random throwaway passwords                                                                                                                                                  |
+| `serve.cjs`           | Run a build against a local database with the safety settings above                                                                                                                                                              |
+| `http-matrix.cjs`     | Call every non-public route (except `/auth/*`) as every account; record statuses and, with `--bodies`, 2xx body hashes                                                                                                           |
+| `compare.cjs`         | Diff two matrices; `--expect` makes the approved differences an exact contract                                                                                                                                                   |
+| `net-guard.cjs`       | Preload that refuses non-local connections and logs them (`NET_GUARD_LOG`)                                                                                                                                                       |
+| `mis-fixtures.sql`    | Fixed-id business rows for R1: open, restricted and archived leads, orders in every status, payments, calls with recording links, audit events, another user's saved filter                                                      |
+| `mis-scope.cjs`       | MIS checks on those rows: reads in scope, restricted/archived hidden, totals = exports, no recording link, writes refused, own preferences only, every business table unchanged (`--mode shadow` expects MIS refused everywhere) |
+| `role-assignment.cjs` | Held roles (RA-1): MIS-based and BDM roles listed but marked, a new assignment refused (400) and recorded on the role with codes only, a current holder kept, other assignments unchanged                                        |
 
 **What a status means:**
 

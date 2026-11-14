@@ -14,7 +14,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { UserRole } from '../generated/prisma/client';
 import { Roles } from '../auth/roles.decorator';
-import { AVATAR_MAX_BYTES, UsersService } from './users.service';
+import { AVATAR_MAX_BYTES, RoleOption, UsersService } from './users.service';
 import {
   CreateUserDto,
   ListUsersQueryDto,
@@ -49,10 +49,10 @@ export class UsersController {
     return this.service.list(query);
   }
 
-  /** GET /api/users/roles — the wizard's named-role options. */
+  /** GET /api/users/roles — the wizard's named-role options, each marked assignable or held. */
   @RequirePermission('user-management', 'view')
   @Get('roles')
-  roles(): Promise<{ id: string; name: string; baseRole: UserRole }[]> {
+  roles(): Promise<RoleOption[]> {
     return this.service.roles();
   }
 

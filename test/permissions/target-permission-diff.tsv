@@ -1,0 +1,26 @@
+# kind	subject	role	today	target
+module	data-import-export	SALES_AGENT	view create · OWN	—
+module	dispatch	SALES_AGENT	—	view · OWN
+module	orders	SALES_AGENT	view edit · OWN	view create edit · OWN
+module	data-import-export	LOGISTICS_MANAGER	view export · ALL	export · ALL
+module	payments	LOGISTICS_MANAGER	—	view · ALL
+module	qc	LOGISTICS_MANAGER	—	view · ALL
+module	qc	LOGISTICS_EXECUTIVE	—	view · ALL
+module	dispatch	ACCOUNTS_EXECUTIVE	—	view · ALL
+module	dispatch	QC	—	view · ALL
+module	reports	MIS	view export · ALL	view create export · ALL
+route	GET /api/leads/import/:jobId	SALES_AGENT	Y	-
+route	GET /api/leads/import/:jobId/errors	SALES_AGENT	Y	-
+route	GET /api/leads/import/fields	SALES_AGENT	Y	-
+route	GET /api/leads/import/history	SALES_AGENT	Y	-
+route	GET /api/leads/import/sample	SALES_AGENT	Y	-
+route	POST /api/leads/import	SALES_AGENT	Y	-
+route	POST /api/leads/import/parse	SALES_AGENT	Y	-
+route	POST /api/leads/import/validate	SALES_AGENT	Y	-
+needs-role-rule	GET /api/logistics/tawseel/pickup-locations	SALES_AGENT	dispatch · view	refused by the role rules
+needs-role-rule	GET /api/accounts/records	LOGISTICS_MANAGER	payments · view	refused by the role rules
+needs-role-rule	GET /api/accounts/records/:id	LOGISTICS_MANAGER	payments · view	refused by the role rules
+needs-role-rule	GET /api/accounts/records/filter-options	LOGISTICS_MANAGER	payments · view	refused by the role rules
+needs-role-rule	GET /api/accounts/records/summary	LOGISTICS_MANAGER	payments · view	refused by the role rules
+needs-role-rule	GET /api/logistics/tawseel/pickup-locations	ACCOUNTS_EXECUTIVE	dispatch · view	refused by the role rules
+needs-role-rule	GET /api/logistics/tawseel/pickup-locations	QC	dispatch · view	refused by the role rules

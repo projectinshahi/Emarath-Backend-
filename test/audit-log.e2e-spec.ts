@@ -75,6 +75,39 @@ describe('Audit log (e2e)', () => {
       .expect(400);
   });
 
+  describe('the export, GET /api/audit/log/export (spec §8.4)', () => {
+    const EXPORT = '/api/audit/log/export';
+
+    it('refuses a caller with no session', async () => {
+      await request(app.getHttpServer()).get(EXPORT).expect(401);
+    });
+
+    // A malformed filter tells the guard's 403 from the pipe's 400: MIS and every other role
+    // are refused before any parameter is read.
+    it.each(others)('%s is refused (403)', async (role) => {
+      await request(app.getHttpServer())
+        .get(`${EXPORT}?entityType=PASSWORD`)
+        .set('Cookie', await cookieFor(role))
+        .expect(403);
+    });
+
+    it.each([
+      'page=1',
+      'size=25',
+      'entityType=PASSWORD',
+      'entityId=not-a-uuid',
+      'actorId=not-a-uuid',
+      'from=yesterday',
+      'to=2026-02-30',
+      'unknown=1',
+    ])('admits Super Admin, then refuses %s with a 400', async (params) => {
+      await request(app.getHttpServer())
+        .get(`${EXPORT}?${params}`)
+        .set('Cookie', await cookieFor(UserRole.SUPERADMIN))
+        .expect(400);
+    });
+  });
+
   it.each(['post', 'put', 'patch', 'delete'] as const)(
     'has no %s route: the log cannot be written through the API',
     async (method) => {

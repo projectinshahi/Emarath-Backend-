@@ -16,12 +16,12 @@ export const AUDIT_LOG_MAX_PAGE_SIZE = 100;
 export const AUDIT_LOG_MAX_PAGE = 1000;
 
 /**
- * The administrator's audit log (AUD-02): every recorded change, newest first, narrowed by
- * record type (and within it one record, for a person's or a role's history), by who made it and
- * by a `[from, to)` window of ISO instants — the browser sends
- * its own day edges, as every date filter here does (ADR-0089).
+ * The administrator's audit log (AUD-02) filters, shared by the listing and the export: record
+ * type (and within it one record, for a person's or a role's history), who made the change, and a
+ * `[from, to)` window of ISO instants — the browser sends its own day edges, as every date filter
+ * here does (ADR-0089).
  */
-export class ListAuditLogDto {
+export class AuditLogFiltersDto {
   @IsOptional()
   @IsIn(AUDIT_ENTITY_TYPES, { message: 'entityType must be a recorded type' })
   entityType?: string;
@@ -41,7 +41,10 @@ export class ListAuditLogDto {
   @IsOptional()
   @IsISO8601({ strict: true }, { message: 'to must be an ISO date-time' })
   to?: string;
+}
 
+/** One page of the log, newest first. */
+export class ListAuditLogDto extends AuditLogFiltersDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)

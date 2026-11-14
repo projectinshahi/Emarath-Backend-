@@ -30,6 +30,7 @@ GET /api/assignment-rules	YY	--	--	--	--	--	--	--	--	--
 GET /api/assignment-rules/:id	YY	--	--	--	--	--	--	--	--	--
 GET /api/audit/events	YY	YY	YY	YY	YY	YY	YY	YY	YY	-Y
 GET /api/audit/log	YY	--	--	--	--	--	--	--	--	-Y
+GET /api/audit/log/export	YY	--	--	--	--	--	--	--	--	--
 GET /api/audit/log/filter-options	YY	--	--	--	--	--	--	--	--	-Y
 GET /api/calls/analytics	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/calls/leaderboard	YY	YY	YY	YY	YY	--	--	--	--	-Y

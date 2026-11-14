@@ -491,7 +491,7 @@ describe('AuditLogController (AUD-02)', () => {
     ]);
   });
 
-  it('offers reads only: no route creates, changes or deletes an event', () => {
+  it('offers reads only (the list, its options, the export): no route creates, changes or deletes an event', () => {
     const proto = AuditLogController.prototype as unknown as Record<
       string,
       object
@@ -502,6 +502,10 @@ describe('AuditLogController (AUD-02)', () => {
         (name) =>
           Reflect.getMetadata(METHOD_METADATA, proto[name]) as RequestMethod,
       );
-    expect(methods).toEqual([RequestMethod.GET, RequestMethod.GET]);
+    expect(methods).toEqual([
+      RequestMethod.GET,
+      RequestMethod.GET,
+      RequestMethod.GET,
+    ]);
   });
 });

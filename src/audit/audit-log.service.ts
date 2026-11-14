@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import type { Response } from 'express';
 import { Prisma, UserRole } from '../generated/prisma/client';
 import type { CurrentUser } from '../auth/current-user';
 import { PrismaService } from '../prisma/prisma.service';
@@ -9,10 +10,12 @@ import {
 } from './dto/audit-event.dto';
 import {
   AuditLogFilterOptions,
+  AuditLogFiltersDto,
   AuditLogListResponse,
   AuditLogRow,
   ListAuditLogDto,
 } from './dto/audit-log.dto';
+import { csvCell } from '../leads/export/leads-export.columns';
 
 /** Newest first; `id` breaks ties so a row never repeats or vanishes between pages. */
 const ORDER_BY: Prisma.AuditEventOrderByWithRelationInput[] = [
@@ -28,6 +31,30 @@ const AUDIT_LOG_SELECT = {
 type AuditLogDbRow = Prisma.AuditEventGetPayload<{
   select: typeof AUDIT_LOG_SELECT;
 }>;
+
+const EXPORT_BATCH_SIZE = 1000;
+/** The cap every export here has. */
+const MAX_EXPORT_ROWS = 100_000;
+
+const json = (value: Prisma.JsonValue | null): string =>
+  value === null ? '' : JSON.stringify(value);
+
+/** The export's columns: the listing's row, values already redacted. */
+const EXPORT_COLUMNS: {
+  header: string;
+  value: (row: AuditLogRow) => string;
+}[] = [
+  { header: 'Time (UTC)', value: (row) => row.createdAt },
+  { header: 'User', value: (row) => row.actorName ?? row.actorType },
+  { header: 'Action', value: (row) => row.action },
+  { header: 'Record type', value: (row) => row.entityType },
+  { header: 'Record', value: (row) => row.entityLabel ?? '' },
+  { header: 'Record ID', value: (row) => row.entityId },
+  { header: 'Source', value: (row) => row.source },
+  { header: 'Before', value: (row) => json(row.before) },
+  { header: 'After', value: (row) => json(row.after) },
+  { header: 'Details', value: (row) => json(row.metadata) },
+];
 
 /** The user filter lists the staff directory, which is small; this only bounds the read. */
 const ACTOR_OPTION_LIMIT = 1000;
@@ -80,26 +107,7 @@ export class AuditLogService {
     query: ListAuditLogDto,
     viewer: CurrentUser,
   ): Promise<AuditLogListResponse> {
-    const from = query.from ? new Date(query.from) : undefined;
-    const to = query.to ? new Date(query.to) : undefined;
-    if (from && to && from >= to) {
-      throw new BadRequestException('The end must be after the start.');
-    }
-    // The (entity_type, entity_id) index serves one record's history; an id alone would scan.
-    if (query.entityId && !query.entityType) {
-      throw new BadRequestException('Choose the record type with the record.');
-    }
-
-    // ponytail: newest-first over the whole table sorts every match (only actor and type have
-    // an index that leads with them); add an index on created_at once the log reaches millions.
-    const where: Prisma.AuditEventWhereInput = {
-      entityType: query.entityType,
-      entityId: query.entityId,
-      actorId: query.actorId,
-      ...(from || to ? { createdAt: { gte: from, lt: to } } : {}),
-      ...(await this.hiddenLeadEvents(viewer)),
-    };
-
+    const where = await this.filterWhere(query, viewer);
     const [rows, total] = await this.prisma.$transaction([
       this.prisma.auditEvent.findMany({
         where,
@@ -113,6 +121,113 @@ export class AuditLogService {
 
     const labels = await this.entityLabels(rows);
     return { rows: rows.map((row) => toAuditLogRow(row, labels)), total };
+  }
+
+  /**
+   * The filtered log as CSV, newest first, streamed in batches up to `MAX_EXPORT_ROWS` (spec §8.4).
+   * It reads exactly what the listing reads (`filterWhere`) and redacts it the same way. Pages
+   * go by keyset, not offset: events recorded while the file streams, this export's own event
+   * included, sort above the first row, so no page shifts and no row repeats.
+   */
+  async exportCsv(
+    query: AuditLogFiltersDto,
+    viewer: CurrentUser,
+    res: Response,
+  ): Promise<number> {
+    const where = await this.filterWhere(query, viewer);
+    const page = (after?: { createdAt: Date; id: string }) =>
+      this.prisma.auditEvent.findMany({
+        where: after
+          ? {
+              AND: [
+                where,
+                {
+                  OR: [
+                    { createdAt: { lt: after.createdAt } },
+                    { createdAt: after.createdAt, id: { lt: after.id } },
+                  ],
+                },
+              ],
+            }
+          : where,
+        select: AUDIT_LOG_SELECT,
+        orderBy: ORDER_BY,
+        take: EXPORT_BATCH_SIZE,
+      });
+    let rows = await page();
+
+    res
+      .status(200)
+      .setHeader('Content-Type', 'text/csv; charset=utf-8')
+      .setHeader(
+        'Content-Disposition',
+        `attachment; filename="${exportFilename()}"`,
+      );
+    let exported = 0;
+    try {
+      // A BOM so Excel opens the UTF-8 content (Arabic names) without mojibake.
+      res.write(
+        '\uFEFF' +
+          EXPORT_COLUMNS.map((column) => csvCell(column.header)).join(',') +
+          '\r\n',
+      );
+      while (rows.length > 0) {
+        const labels = await this.entityLabels(rows);
+        res.write(
+          rows
+            .map((row) => toAuditLogRow(row, labels))
+            .map(
+              (row) =>
+                EXPORT_COLUMNS.map((column) => csvCell(column.value(row))).join(
+                  ',',
+                ) + '\r\n',
+            )
+            .join(''),
+        );
+        exported += rows.length;
+        if (rows.length < EXPORT_BATCH_SIZE || exported >= MAX_EXPORT_ROWS) {
+          break;
+        }
+        const last = rows[rows.length - 1];
+        rows = await page({ createdAt: last.createdAt, id: last.id });
+      }
+    } catch (error) {
+      // The headers are out, so the status can't change: abort the connection so the browser
+      // fails the download instead of saving a truncated file.
+      res.destroy(error instanceof Error ? error : undefined);
+      throw error;
+    }
+    res.end();
+    return exported;
+  }
+
+  /**
+   * The events a viewer may read under these filters: the listing and the export both read
+   * through here, so a file never holds an event the screen would not show.
+   */
+  private async filterWhere(
+    query: AuditLogFiltersDto,
+    viewer: CurrentUser,
+  ): Promise<Prisma.AuditEventWhereInput> {
+    const from = query.from ? new Date(query.from) : undefined;
+    const to = query.to ? new Date(query.to) : undefined;
+    if (from && to && from >= to) {
+      throw new BadRequestException('The end must be after the start.');
+    }
+    // The (entity_type, entity_id) index serves one record's history; an id alone would scan.
+    if (query.entityId && !query.entityType) {
+      throw new BadRequestException('Choose the record type with the record.');
+    }
+
+    // ponytail: newest-first over the whole table sorts every match (only actor and type have
+    // an index that leads with them); add an index on created_at once the log reaches millions.
+    return {
+      entityType: query.entityType,
+      entityId: query.entityId,
+      actorId: query.actorId,
+      ...(from || to ? { createdAt: { gte: from, lt: to } } : {}),
+      ...(await this.hiddenLeadEvents(viewer)),
+    };
   }
 
   /**
@@ -328,4 +443,12 @@ function toAuditLogRow(
       labels.get(`${event.entityType}:${event.entityId}`) ??
       (event.leadId ? (labels.get(`LEAD:${event.leadId}`) ?? null) : null),
   };
+}
+
+/** A timestamped, download-safe name: `audit-log-YYYYMMDD-HHmmss.csv` (UTC, as the times inside). */
+function exportFilename(): string {
+  const now = new Date();
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  const stamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`;
+  return `audit-log-${stamp}.csv`;
 }

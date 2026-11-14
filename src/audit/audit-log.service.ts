@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { Prisma } from '../generated/prisma/client';
+import { Prisma, UserRole } from '../generated/prisma/client';
+import type { CurrentUser } from '../auth/current-user';
 import { PrismaService } from '../prisma/prisma.service';
 import { AUDIT_ENTITY_TYPES } from './audit-events';
 import {
@@ -75,7 +76,10 @@ export function redactAuditValue(
 export class AuditLogService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(query: ListAuditLogDto): Promise<AuditLogListResponse> {
+  async list(
+    query: ListAuditLogDto,
+    viewer: CurrentUser,
+  ): Promise<AuditLogListResponse> {
     const from = query.from ? new Date(query.from) : undefined;
     const to = query.to ? new Date(query.to) : undefined;
     if (from && to && from >= to) {
@@ -88,6 +92,7 @@ export class AuditLogService {
       entityType: query.entityType,
       actorId: query.actorId,
       ...(from || to ? { createdAt: { gte: from, lt: to } } : {}),
+      ...(await this.hiddenLeadEvents(viewer)),
     };
 
     const [rows, total] = await this.prisma.$transaction([
@@ -103,6 +108,34 @@ export class AuditLogService {
 
     const labels = await this.entityLabels(rows);
     return { rows: rows.map((row) => toAuditLogRow(row, labels)), total };
+  }
+
+  /**
+   * D8 (owner decision 2026-11-07): MIS sees no event of a lead in a pipeline closed to it, so the
+   * log never shows what the Leads screens hide. `lead_id` has no relation to `leads`, so the
+   * closed pipelines' leads are read first; with no closed pipeline (the usual case) nothing is
+   * read. Events tied to no lead (people, roles, settings, sign-ins) stay visible.
+   * ponytail: one id per hidden lead in the query; a relation or a raw sub-select if a closed
+   * pipeline ever holds tens of thousands of leads.
+   */
+  private async hiddenLeadEvents(
+    viewer: CurrentUser,
+  ): Promise<Prisma.AuditEventWhereInput> {
+    if (viewer.role !== UserRole.MIS || !viewer.deniedPipelines?.length) {
+      return {};
+    }
+    const hidden = await this.prisma.lead.findMany({
+      where: { pipeline: { in: [...viewer.deniedPipelines] } },
+      select: { id: true },
+    });
+    if (hidden.length === 0) return {};
+    // NULL-safe: `NOT IN` alone would also drop every event tied to no lead.
+    return {
+      OR: [
+        { leadId: null },
+        { leadId: { notIn: hidden.map((lead) => lead.id) } },
+      ],
+    };
   }
 
   async filterOptions(): Promise<AuditLogFilterOptions> {

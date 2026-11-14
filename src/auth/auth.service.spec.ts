@@ -122,6 +122,8 @@ describe('AuthService.login (AUTH-01.2/01.3)', () => {
       role: UserRole.SUPERADMIN,
       // No role link: the internal role's defaults, today's access (B2A / ADR-0102).
       permissions: effectivePermissions({ role: UserRole.SUPERADMIN }),
+      // The coordinated mode the frontend follows (P1); shadow as shipped.
+      permissionMode: 'shadow',
     });
     expect(result.user).not.toHaveProperty('passwordHash');
     // The access token carries the team claim (AUTH-02.1 / ADR-0030 §4) — null here.
@@ -276,6 +278,7 @@ describe('AuthService.refresh (AUTH-01.3)', () => {
     expect(result.user).toEqual({
       ...PUBLIC,
       permissions: effectivePermissions({ role: USER_ROW.role }),
+      permissionMode: 'shadow',
     });
     expect(signAsync).toHaveBeenCalledWith({
       sub: USER_ROW.id,

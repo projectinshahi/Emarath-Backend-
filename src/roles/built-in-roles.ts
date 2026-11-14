@@ -30,7 +30,8 @@ export const BUILT_IN_ROLES: readonly {
     name: 'QC',
     parentKey: UserRole.LOGISTICS_MANAGER,
   },
-  // The client's MIS role (B2A / ADR-0102): created holding nothing, and assigned to no one.
+  // The client's MIS role (B2A / ADR-0102), assigned to no one; its grants are the client's
+  // read-only column (R1), which admits nothing until the coordinated mode enforces.
   { key: UserRole.MIS, name: 'MIS' },
 ];
 
@@ -48,7 +49,8 @@ export interface BuiltInSeedResult {
  * admin's hierarchy survive any number of runs. A name already taken by a role without the key (a
  * custom role, or a built-in re-based before ADR-0101) is reported, never adopted or altered — the
  * unique name would refuse a duplicate anyway. A built-in it creates gets its default grants
- * (ADR-0102); MIS has none.
+ * (ADR-0102); MIS's are its read-only column (R1). One kept from before R1 holds no rows, and so
+ * resolves to the same defaults.
  */
 export async function seedBuiltInRoles(
   client: Pick<Prisma.TransactionClient, 'role' | 'rolePermission'>,

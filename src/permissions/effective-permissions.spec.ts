@@ -71,9 +71,41 @@ describe('effectivePermissions (B2A)', () => {
     expect(Object.keys(permissions)).toEqual(['leads']);
   });
 
-  it('gives MIS nothing', () => {
-    expect(effectivePermissions({ role: UserRole.MIS })).toEqual({});
-    expect(DEFAULT_ROLE_PERMISSIONS[UserRole.MIS]).toEqual([]);
+  // R1: the client's MIS column (PDF p2) — View and Export, Import/Export as Export only (CAT-1),
+  // and nothing on user management, settings or documents.
+  it('gives MIS the client’s read-only column', () => {
+    const mis = effectivePermissions({ role: UserRole.MIS });
+    expect(Object.keys(mis).sort()).toEqual(
+      [
+        'audit-logs',
+        'customers',
+        'dashboard',
+        'data-import-export',
+        'dispatch',
+        'leads',
+        'orders',
+        'payments',
+        'qc',
+        'reports',
+      ].sort(),
+    );
+    for (const grant of Object.values(mis)) {
+      expect(grant?.scope).toBe('ALL');
+      expect(
+        grant?.actions.every((action) => ['view', 'export'].includes(action)),
+      ).toBe(true);
+    }
+    expect(mis['data-import-export']?.actions).toEqual(['export']);
+    expect(mis.dashboard?.actions).toEqual(['view']);
+    expect(hasPermission(mis, 'leads', 'view')).toBe(true);
+    expect(hasPermission(mis, 'leads', 'export')).toBe(true);
+    expect(hasPermission(mis, 'leads', 'edit')).toBe(false);
+    expect(hasPermission(mis, 'data-import-export', 'view')).toBe(false);
+    expect(hasPermission(mis, 'data-import-export', 'create')).toBe(false);
+    expect(hasPermission(mis, 'user-management', 'view')).toBe(false);
+    expect(hasPermission(mis, 'system-settings', 'view')).toBe(false);
+    expect(hasPermission(mis, 'documents', 'view')).toBe(false);
+    expect(DEFAULT_ROLE_PERMISSIONS[UserRole.MIS].length).toBe(10);
   });
 
   it('answers a permission check from the effective set only', () => {

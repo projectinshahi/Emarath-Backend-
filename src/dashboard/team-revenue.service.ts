@@ -62,6 +62,7 @@ export function targetMembersWhere(user: CurrentUser): Prisma.UserWhereInput {
     case UserRole.SUPERADMIN:
     case UserRole.CUSTOMER_SERVICE_AGENT:
     case UserRole.MARKETING_ANALYST:
+    case UserRole.MIS:
       return active;
     case UserRole.SALES_MANAGER:
       return user.team ? { ...active, team: user.team } : { id: user.id };

@@ -272,7 +272,8 @@ export class SettingsController {
    */
   @RequirePermission('leads', 'view')
   @Get('activity-reminders/workflow')
-  @Roles(...SALES_MODULE_ROLES)
+  // MIS reads the follow-up types the Activities and Leads lists render with (R1, enforce mode).
+  @Roles(...SALES_MODULE_ROLES, UserRole.MIS)
   getActivityWorkflow(): Promise<ActivityWorkflowSettings> {
     return this.service.getActivityWorkflow();
   }

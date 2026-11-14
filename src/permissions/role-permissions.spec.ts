@@ -83,7 +83,7 @@ describe('resetRolePermissions (B2A)', () => {
     expect(event?.action).toBe('PERMISSIONS_CHANGED');
   });
 
-  it('writes no row for MIS', async () => {
+  it('gives a role based on MIS the MIS column (R1)', async () => {
     const tx = {
       rolePermission: {
         findMany: jest.fn().mockResolvedValue([]),
@@ -98,7 +98,12 @@ describe('resetRolePermissions (B2A)', () => {
       ACTOR,
       'roles.create',
     );
-    expect(tx.rolePermission.createMany).not.toHaveBeenCalled();
-    expect(event).toBeNull();
+    expect(tx.rolePermission.createMany).toHaveBeenCalledWith({
+      data: DEFAULT_ROLE_PERMISSIONS[UserRole.MIS].map((grant) => ({
+        roleId: 'role-mis',
+        ...grantToRow(grant),
+      })),
+    });
+    expect(event).not.toBeNull();
   });
 });

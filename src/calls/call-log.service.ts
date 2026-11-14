@@ -1,5 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { CallDirection, CallOutcome, Prisma } from '../generated/prisma/client';
+import {
+  CallDirection,
+  CallOutcome,
+  Prisma,
+  UserRole,
+} from '../generated/prisma/client';
 import { CurrentUserService } from '../auth/current-user';
 import { PrismaService } from '../prisma/prisma.service';
 import { escapeLike } from '../leads/lead-search';
@@ -143,7 +148,8 @@ export class CallLogService {
       nextFollowUp: nextFollowUpByLead.get(call.leadId) ?? null,
       leadNotes: call.leadNotes,
       callNotes: call.callNotes,
-      audioUrl: call.audioUrl,
+      // The PBX recording is withheld from MIS (R1-D7): call metadata only.
+      audioUrl: user.role === UserRole.MIS ? null : call.audioUrl,
       flagged: call.flagged,
       leadSource: call.lead.source,
       leadPipeline: call.lead.pipeline,

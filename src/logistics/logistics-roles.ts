@@ -82,9 +82,13 @@ export const DELIVERY_DATE_CORRECTION_ROLES: readonly UserRole[] = [
  * Exporting the QC-verified orders for the delivery partner (3PL-01): the specification's step 08,
  * "3PL Processing", sits between QC verification and dispatch, so it belongs to the roles that
  * dispatch. QC verifies only (Q11); Sales and Accounts take no shipment step. Provisional until the
- * client names who exports.
+ * client names who exports. MIS exports it read-only (R1; PDF MIS Import/Export "X"). Its own list,
+ * so adding MIS never touches `SHIPMENT_ROLES`, which also gates dispatch, deliver and cancel.
  */
-export const EXPORT_ROLES: readonly UserRole[] = SHIPMENT_ROLES;
+export const EXPORT_ROLES: readonly UserRole[] = [
+  ...SHIPMENT_ROLES,
+  UserRole.MIS,
+];
 
 /**
  * Reading an order: the sales roles (their own leads only), both Logistics roles, QC, and
@@ -96,6 +100,8 @@ export const LOGISTICS_READ_ROLES: readonly UserRole[] = [
   UserRole.LOGISTICS_EXECUTIVE,
   UserRole.QC,
   UserRole.ACCOUNTS_EXECUTIVE,
+  // Read-only, every order whose lead it can see (R1); only when the coordinated mode enforces.
+  UserRole.MIS,
 ];
 
 /** Everything a caller can do to an order: the status moves, and the edits. */
@@ -209,8 +215,9 @@ export function logisticsOrderScopeWhere(
     case UserRole.ACCOUNTS_EXECUTIVE:
       return { status: LogisticsStatus.DELIVERED };
 
-    // No order until MIS's permissions are approved (ADR-0102).
+    // The orders whose lead MIS can see (R1-D1, R1-Q1): a restricted pipeline or an archived lead
+    // hides its order, exactly as the lead itself is hidden.
     case UserRole.MIS:
-      return { id: { in: [] } };
+      return { lead: leadScopeWhere(user) };
   }
 }

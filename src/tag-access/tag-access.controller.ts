@@ -45,7 +45,8 @@ export class TagAccessController {
   /** GET /api/tag-access/me — the caller's effective permissions and selectable tags. */
   @SelfService()
   @Get('me')
-  @Roles(...SALES_MODULE_ROLES)
+  // MIS reads its own tag access, which the Leads list asks for (R1, enforce mode only).
+  @Roles(...SALES_MODULE_ROLES, UserRole.MIS)
   async me(): Promise<MyTagAccess> {
     return this.access.mine(await this.currentUser.resolve());
   }

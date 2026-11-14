@@ -8,21 +8,25 @@ import {
   ListAuditLogDto,
 } from './dto/audit-log.dto';
 import { RequirePermission } from '../permissions/require-permission.decorator';
+import { CurrentUserService } from '../auth/current-user';
 
 /**
- * Settings → Users & Access → Audit Log (AUD-02). Super Admin only, on every route, enforced by
- * the role guard before the service runs. Two reads and nothing else: there is no route that
- * creates, edits or deletes an event.
+ * Settings → Users & Access → Audit Log (AUD-02). The Super Admin, and MIS read-only (R1; only when
+ * the coordinated mode enforces), on every route, enforced by the role guard before the service
+ * runs. Two reads and nothing else: there is no route that creates, edits or deletes an event.
  */
 @Controller('audit/log')
-@Roles(UserRole.SUPERADMIN)
+@Roles(UserRole.SUPERADMIN, UserRole.MIS)
 export class AuditLogController {
-  constructor(private readonly log: AuditLogService) {}
+  constructor(
+    private readonly log: AuditLogService,
+    private readonly currentUser: CurrentUserService,
+  ) {}
 
   @RequirePermission('audit-logs', 'view')
   @Get()
-  list(@Query() query: ListAuditLogDto): Promise<AuditLogListResponse> {
-    return this.log.list(query);
+  async list(@Query() query: ListAuditLogDto): Promise<AuditLogListResponse> {
+    return this.log.list(query, await this.currentUser.resolve());
   }
 
   @RequirePermission('audit-logs', 'view')

@@ -11,6 +11,8 @@ import {
   SetFirstResponseSettingsDto,
 } from './dto/view-preference.dto';
 import { SelfService } from '../permissions/require-permission.decorator';
+import { Roles } from '../auth/roles.decorator';
+import { SALES_MODULE_ROLES } from '../auth/role-groups';
 
 /**
  * Per-user table layout endpoints (LEAD-05.1), under `/api/view-preferences`.
@@ -30,6 +32,9 @@ export class ViewPreferencesController {
    */
   @SelfService()
   @Get('kanban-pins')
+  // Kanban's own preference: the sales roles, as the default rule already admits; MIS has no
+  // Kanban (R1-D3).
+  @Roles(...SALES_MODULE_ROLES)
   getKanbanPins(): Promise<KanbanPins> {
     return this.service.getKanbanPins();
   }
@@ -40,6 +45,7 @@ export class ViewPreferencesController {
    */
   @SelfService()
   @Put('kanban-pins')
+  @Roles(...SALES_MODULE_ROLES)
   setKanbanPin(@Body() dto: SetKanbanPinDto): Promise<KanbanPins> {
     return this.service.setKanbanPin(dto.pipeline, dto.stage ?? null);
   }

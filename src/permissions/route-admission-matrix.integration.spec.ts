@@ -51,7 +51,7 @@ function admitted(
     team: null,
     permissions: effectivePermissions({ role }),
   };
-  if (!admits(new RolesGuard(reflector), route, user)) return false;
+  if (!admits(new RolesGuard(reflector, mode), route, user)) return false;
   return (
     mode === 'shadow' ||
     admits(new PermissionsGuard(reflector, 'enforce'), route, user)

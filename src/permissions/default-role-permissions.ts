@@ -16,11 +16,13 @@ const DOCUMENTS: ModuleGrant = {
  * Every role row seeded by the migration, every built-in the seed creates and every custom role
  * created later starts from its base role's entry here, and an account without a usable role link
  * resolves to its internal role's entry. `route-permissions.integration.spec.ts` proves the table
- * against every route, and that the migration inserts exactly these rows.
+ * against every route, and that the migration inserts exactly these rows (MIS excepted: see below).
  *
  * The scope records how today's filters treat the role. It is not applied yet: the filters still
  * follow the internal role. The client's own matrix (PDF page 2) is a B2B change that needs the
- * client's answers; nothing here anticipates it. MIS holds nothing until then.
+ * client's answers; nothing here anticipates it. The one exception is MIS (R1): a role nobody held,
+ * given the client's read-only column, which the migration never stored and which applies only when
+ * the coordinated mode enforces.
  */
 export const DEFAULT_ROLE_PERMISSIONS: Readonly<
   Record<UserRole, readonly ModuleGrant[]>
@@ -163,5 +165,22 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<
     { module: 'qc', actions: ['view', 'approve'], scope: 'ALL' },
     DOCUMENTS,
   ],
-  [UserRole.MIS]: [],
+  // The client's MIS column (PDF p2; §3.8 "Read-only view of all modules"): View and Export on every
+  // module it lists, Import / Export as Export only (CAT-1: neither the import screens nor import
+  // itself until the client answers Q9), and no user management, settings or documents. Customers,
+  // and the Export of orders, dispatch, QC, payments and the audit log, reach no route yet. MIS rows
+  // are not stored, so the resolver serves these defaults; they take effect only when the
+  // coordinated mode enforces (R1, A1).
+  [UserRole.MIS]: [
+    { module: 'dashboard', actions: ['view'], scope: 'ALL' },
+    { module: 'leads', actions: ['view', 'export'], scope: 'ALL' },
+    { module: 'customers', actions: ['view', 'export'], scope: 'ALL' },
+    { module: 'orders', actions: ['view', 'export'], scope: 'ALL' },
+    { module: 'dispatch', actions: ['view', 'export'], scope: 'ALL' },
+    { module: 'qc', actions: ['view', 'export'], scope: 'ALL' },
+    { module: 'payments', actions: ['view', 'export'], scope: 'ALL' },
+    { module: 'reports', actions: ['view', 'export'], scope: 'ALL' },
+    { module: 'data-import-export', actions: ['export'], scope: 'ALL' },
+    { module: 'audit-logs', actions: ['view', 'export'], scope: 'ALL' },
+  ],
 };

@@ -13,6 +13,8 @@ import {
   allowedPaymentActions,
 } from './accounts-roles';
 import { correctionTargets, PAYMENT_MOVES } from './accounts-status';
+import { leadScopeWhere } from '../leads/lead-scope';
+import type { PermissionGuardMode } from '../permissions/permissions.guard';
 
 const user = (role: UserRole): CurrentUser => ({ id: 'u1', role, team: null });
 const P = PaymentStatus;
@@ -75,10 +77,11 @@ describe('the provisional payment moves', () => {
 });
 
 describe('the Accounts permission split', () => {
-  it('lets the Accounts Executive and the admin read and move, and nobody else', () => {
+  it('lets the Accounts Executive and the admin read and move, MIS only read (R1), and nobody else', () => {
     expect([...ACCOUNTS_READ_ROLES]).toEqual([
       UserRole.ACCOUNTS_EXECUTIVE,
       UserRole.SUPERADMIN,
+      UserRole.MIS,
     ]);
     expect([...ACCOUNTS_MOVE_ROLES]).toEqual([
       UserRole.ACCOUNTS_EXECUTIVE,
@@ -103,10 +106,25 @@ describe('accountsRecordScopeWhere', () => {
   it.each(
     ALL_ROLES.filter(
       (role) =>
-        role !== UserRole.ACCOUNTS_EXECUTIVE && role !== UserRole.SUPERADMIN,
+        role !== UserRole.ACCOUNTS_EXECUTIVE &&
+        role !== UserRole.SUPERADMIN &&
+        role !== UserRole.MIS,
     ),
   )('matches nothing for %s', (role) => {
     expect(accountsRecordScopeWhere(user(role))).toEqual({ id: { in: [] } });
+  });
+
+  // R1-D1 / R1-Q1: a record is visible to MIS exactly when its order's lead is (open pipeline, not
+  // archived), so a restricted or archived lead hides its payment record too.
+  it('matches, for MIS, the records whose order’s lead MIS can see', () => {
+    const mis = { ...user(UserRole.MIS), deniedPipelines: ['VIP'] };
+    expect(accountsRecordScopeWhere(mis)).toEqual({
+      order: { lead: leadScopeWhere(mis) },
+    });
+    expect(leadScopeWhere(mis)).toEqual({
+      deletedAt: null,
+      pipeline: { notIn: ['VIP'] },
+    });
   });
 });
 
@@ -150,8 +168,16 @@ describe('allowedPaymentActions', () => {
   controller metadata through the real RolesGuard, every route × every role.
 */
 describe('the Accounts routes', () => {
-  const guard = new RolesGuard(new Reflector());
-  const admits = (handler: keyof AccountsRecordsController, role: UserRole) => {
+  const guards: Record<PermissionGuardMode, RolesGuard> = {
+    shadow: new RolesGuard(new Reflector(), 'shadow'),
+    enforce: new RolesGuard(new Reflector(), 'enforce'),
+  };
+  const admits = (
+    handler: keyof AccountsRecordsController,
+    role: UserRole,
+    mode: PermissionGuardMode,
+  ) => {
+    const guard = guards[mode];
     const request = { user: user(role) };
     const context = {
       getHandler: () => AccountsRecordsController.prototype[handler],
@@ -175,12 +201,17 @@ describe('the Accounts routes', () => {
     ['correct', ACCOUNTS_CORRECTION_ROLES],
   ];
 
+  // MIS is listed for the reads, but the role rules let it in only when the coordinated mode
+  // enforces (A1); every other role's decision is the same in both modes.
   it.each(ROUTES)('%s admits exactly its roles', (handler, roles) => {
-    for (const role of ALL_ROLES) {
-      expect([role, admits(handler, role)]).toEqual([
-        role,
-        roles.includes(role),
-      ]);
+    for (const mode of ['shadow', 'enforce'] as const) {
+      for (const role of ALL_ROLES) {
+        expect([mode, role, admits(handler, role, mode)]).toEqual([
+          mode,
+          role,
+          roles.includes(role) && !(role === UserRole.MIS && mode === 'shadow'),
+        ]);
+      }
     }
   });
 });

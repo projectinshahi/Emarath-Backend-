@@ -5,6 +5,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { UserRole } from '../generated/prisma/client';
 import { ROLES_KEY } from '../auth/roles.decorator';
+import type { CurrentUser } from '../auth/current-user';
 import { PrismaService } from '../prisma/prisma.service';
 import { AUDIT_ENTITY_TYPES } from './audit-events';
 import { AuditLogController } from './audit-log.controller';
@@ -14,6 +15,13 @@ import { ListAuditLogDto } from './dto/audit-log.dto';
 const LEAD = '11111111-1111-4111-8111-111111111111';
 const USER = '22222222-2222-4222-8222-222222222222';
 const ADMIN = '33333333-3333-4333-8333-333333333333';
+/** The reader of the log in these specs: the Super Admin, who sees every event. */
+const VIEWER: CurrentUser = {
+  id: ADMIN,
+  role: UserRole.SUPERADMIN,
+  team: null,
+  permissions: {},
+};
 
 const event = (over: Record<string, unknown> = {}) => ({
   id: 'event-1',
@@ -116,7 +124,7 @@ describe('AuditLogService.list (AUD-02)', () => {
   it('reads newest first with an id tie-break, one bounded page, and counts the whole match', async () => {
     const { service, findMany, count } = makeService([event()], 120);
 
-    const result = await service.list(query({ page: 3, size: 25 }));
+    const result = await service.list(query({ page: 3, size: 25 }), VIEWER);
 
     const [args] = findMany.mock.calls[0] as [Record<string, unknown>];
     expect(args.orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }]);
@@ -137,6 +145,7 @@ describe('AuditLogService.list (AUD-02)', () => {
         from: '2026-10-01T00:00:00.000Z',
         to: '2026-10-02T00:00:00.000Z',
       }),
+      VIEWER,
     );
 
     const [{ where }] = findMany.mock.calls[0] as [{ where: unknown }];
@@ -153,7 +162,7 @@ describe('AuditLogService.list (AUD-02)', () => {
   it('takes an open-ended window', async () => {
     const { service, findMany } = makeService();
 
-    await service.list(query({ from: '2026-10-01T00:00:00.000Z' }));
+    await service.list(query({ from: '2026-10-01T00:00:00.000Z' }), VIEWER);
 
     const [{ where }] = findMany.mock.calls[0] as [
       { where: { createdAt: { gte?: Date; lt?: Date } } },
@@ -169,9 +178,9 @@ describe('AuditLogService.list (AUD-02)', () => {
       ['2026-10-02T00:00:00.000Z', '2026-10-01T00:00:00.000Z'],
       ['2026-10-02T00:00:00.000Z', '2026-10-02T00:00:00.000Z'],
     ]) {
-      await expect(service.list(query({ from, to }))).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
+      await expect(
+        service.list(query({ from, to }), VIEWER),
+      ).rejects.toBeInstanceOf(BadRequestException);
     }
     expect(findMany).not.toHaveBeenCalled();
   });
@@ -179,7 +188,7 @@ describe('AuditLogService.list (AUD-02)', () => {
   it('returns an empty page as an empty page, asking no label query', async () => {
     const { service, lookups } = makeService([], 0);
 
-    await expect(service.list(query())).resolves.toEqual({
+    await expect(service.list(query(), VIEWER)).resolves.toEqual({
       rows: [],
       total: 0,
     });
@@ -216,7 +225,7 @@ describe('AuditLogService.list (AUD-02)', () => {
       }),
     ]);
 
-    const { rows } = await service.list(query());
+    const { rows } = await service.list(query(), VIEWER);
 
     expect(rows.map((row) => row.entityLabel)).toEqual([
       'ZZ Agent',
@@ -244,7 +253,7 @@ describe('AuditLogService.list (AUD-02)', () => {
       event({ id: 'c7', entityType: 'LEAD_SOURCE', entityId: 'source-gone' }),
     ]);
 
-    const { rows } = await service.list(query());
+    const { rows } = await service.list(query(), VIEWER);
 
     expect(rows.map((row) => row.entityLabel)).toEqual([
       'HOT',
@@ -268,7 +277,7 @@ describe('AuditLogService.list (AUD-02)', () => {
       event({ id: 'm3', entityType: 'CATEGORY', entityId: 'category-gone' }),
     ]);
 
-    const { rows } = await service.list(query());
+    const { rows } = await service.list(query(), VIEWER);
 
     expect(rows.map((row) => row.entityLabel)).toEqual([
       'Retail',
@@ -287,7 +296,7 @@ describe('AuditLogService.list (AUD-02)', () => {
       }),
     ]);
 
-    const { rows } = await service.list(query());
+    const { rows } = await service.list(query(), VIEWER);
 
     expect(rows[0].before).toEqual({ contentFingerprint: '0123456789abcdef' });
     expect(rows[0].after).toEqual({ contentFingerprint: 'fedcba9876543210' });
@@ -307,7 +316,7 @@ describe('AuditLogService.list (AUD-02)', () => {
       }),
     ]);
 
-    const { rows } = await service.list(query());
+    const { rows } = await service.list(query(), VIEWER);
 
     expect(rows[0].after).toEqual({ fields });
   });
@@ -340,7 +349,7 @@ describe('AuditLogService.list (AUD-02)', () => {
       }),
     ]);
 
-    const [row] = (await service.list(query())).rows;
+    const [row] = (await service.list(query(), VIEWER)).rows;
 
     expect(row.before).toEqual({
       email: HIDDEN,
@@ -367,7 +376,7 @@ describe('AuditLogService.list (AUD-02)', () => {
   it('never writes: reading the log touches no mutator on the table', async () => {
     const { service, writes } = makeService();
 
-    await service.list(query());
+    await service.list(query(), VIEWER);
     await service.filterOptions();
 
     for (const write of Object.values(writes))
@@ -455,9 +464,10 @@ describe('ListAuditLogDto', () => {
 });
 
 describe('AuditLogController (AUD-02)', () => {
-  it('is Super Admin only, on the class, so no route can forget it', () => {
+  it('is Super Admin and MIS only, on the class, so no route can forget it (R1)', () => {
     expect(Reflect.getMetadata(ROLES_KEY, AuditLogController)).toEqual([
       UserRole.SUPERADMIN,
+      UserRole.MIS,
     ]);
   });
 

@@ -143,7 +143,7 @@ describe('seedBuiltInRoles (ADR-0101)', () => {
 });
 
 describe('seedBuiltInRoles — MIS and default grants (ADR-0102)', () => {
-  it('creates the MIS built-in under its key, holding no grant', async () => {
+  it('creates the MIS built-in under its key, holding its read-only column (R1)', async () => {
     const { client, rows, grants } = fakeRoles();
 
     await seedBuiltInRoles(client);
@@ -154,7 +154,31 @@ describe('seedBuiltInRoles — MIS and default grants (ADR-0102)', () => {
       baseRole: UserRole.MIS,
       parentId: null,
     });
-    expect(grants.filter((grant) => grant.roleId === mis?.id)).toEqual([]);
+    const held = grants.filter((grant) => grant.roleId === mis?.id);
+    expect(held.map((grant) => grant.module).sort()).toEqual([
+      'audit-logs',
+      'customers',
+      'dashboard',
+      'data-import-export',
+      'dispatch',
+      'leads',
+      'orders',
+      'payments',
+      'qc',
+      'reports',
+    ]);
+    // Read-only: nothing but view and export, on every module.
+    expect(
+      held.every((grant) =>
+        Object.entries(grant).every(
+          ([key, value]) =>
+            !key.startsWith('can') ||
+            key === 'canView' ||
+            key === 'canExport' ||
+            value === false,
+        ),
+      ),
+    ).toBe(true);
   });
 
   it('gives each built-in it creates its base role default grants, and none to one it keeps', async () => {

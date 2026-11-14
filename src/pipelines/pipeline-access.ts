@@ -45,13 +45,16 @@ export async function deniedPipelines(
 /**
  * `user` with the pipelines closed to them attached (`CurrentUser.deniedPipelines`). The admin
  * bypasses every grant (B1) and the operational roles see no lead at all, so neither costs a
- * query.
+ * query. MIS reads leads and is bound by the grants like a sales role (R1-D1).
  */
 export async function withPipelineAccess<T extends CurrentUser>(
   client: Pick<Prisma.TransactionClient, 'pipeline'>,
   user: T,
 ): Promise<T> {
-  if (user.role === UserRole.SUPERADMIN || !hasSalesAccess(user.role)) {
+  if (
+    user.role === UserRole.SUPERADMIN ||
+    (!hasSalesAccess(user.role) && user.role !== UserRole.MIS)
+  ) {
     return user;
   }
   return { ...user, deniedPipelines: await deniedPipelines(client, user.id) };

@@ -56,7 +56,8 @@ export class LeadFormsController {
    */
   @RequirePermission('leads', 'view')
   @Get('default')
-  @Roles(...SALES_MODULE_ROLES)
+  // MIS reads the lead layout the Leads screens render with (R1, enforce mode only).
+  @Roles(...SALES_MODULE_ROLES, UserRole.MIS)
   default(): Promise<LeadFormItem | null> {
     return this.service.defaultForm('LEAD');
   }

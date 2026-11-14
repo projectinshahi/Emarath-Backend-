@@ -51,13 +51,14 @@ export function activityScopeWhere(
     case UserRole.MARKETING_ANALYST:
       return visible;
 
-    // Operational roles hold no sales access (ADR-0084), nor does MIS yet (ADR-0102): no
-    // activity matches.
+    // MIS reads every activity of a lead it can see (R1); `visible` already carries its lead scope.
+    case UserRole.MIS:
+      return visible;
+    // Operational roles hold no sales access (ADR-0084): no activity matches.
     case UserRole.LOGISTICS_MANAGER:
     case UserRole.LOGISTICS_EXECUTIVE:
     case UserRole.ACCOUNTS_EXECUTIVE:
     case UserRole.QC:
-    case UserRole.MIS:
       return { ...visible, id: { in: [] } };
   }
 }

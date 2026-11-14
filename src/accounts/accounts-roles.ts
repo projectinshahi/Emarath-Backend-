@@ -1,5 +1,6 @@
 import { PaymentStatus, Prisma, UserRole } from '../generated/prisma/client';
 import { CurrentUser } from '../auth/current-user';
+import { leadScopeWhere } from '../leads/lead-scope';
 import { PAYMENT_MOVES } from './accounts-status';
 
 /**
@@ -13,6 +14,8 @@ import { PAYMENT_MOVES } from './accounts-status';
 export const ACCOUNTS_READ_ROLES: readonly UserRole[] = [
   UserRole.ACCOUNTS_EXECUTIVE,
   UserRole.SUPERADMIN,
+  // Read-only, scoped by lead visibility (`accountsRecordScopeWhere`); R1, enforce mode only.
+  UserRole.MIS,
 ];
 
 /** Moving a record along `PAYMENT_MOVES`: the Accounts Executive updates payment (§4 step 12). */
@@ -33,12 +36,16 @@ export const ACCOUNTS_CORRECTION_ROLES: readonly UserRole[] = [
 
 /**
  * The records a caller may read, as a query fragment (CLAUDE.md §8 — scope belongs in the query).
- * Accounts and the admin read every record; any other role matches nothing, so a route opened to
- * it by mistake still returns none, and the journey shows it no Accounts event.
+ * Accounts and the admin read every record. MIS reads the records of the orders whose lead it can
+ * see (R1-D1, R1-Q1). Any other role matches nothing, so a route opened to it by mistake still
+ * returns none, and the journey shows it no Accounts event.
  */
 export function accountsRecordScopeWhere(
   user: CurrentUser,
 ): Prisma.AccountsRecordWhereInput {
+  if (user.role === UserRole.MIS) {
+    return { order: { lead: leadScopeWhere(user) } };
+  }
   return ACCOUNTS_READ_ROLES.includes(user.role) ? {} : { id: { in: [] } };
 }
 

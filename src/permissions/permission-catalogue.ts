@@ -155,10 +155,15 @@ export function isOffered(module: string, action: string): boolean {
   );
 }
 
+/** The one module whose Export may be granted without View (CAT-1). */
+const EXPORT_ONLY_MODULE: PermissionModule = 'data-import-export';
+
 /**
  * Why a grant cannot be stored, or null when it can: an unknown module, action or scope, an action
- * or scope the module does not offer, no action at all, or an action without View (every action
- * the PDF grants comes with V).
+ * or scope the module does not offer, no action at all, or an action without View. Every action the
+ * PDF grants comes with V, except its export-only Data Import / Export cells ("X (finance)",
+ * "X (logistics)", "X (sales)"): that module alone may hold Export without View (CAT-1, owner
+ * decision 2026-11-07), because its View is the lead-import screens.
  */
 export function grantProblem(grant: {
   module: string;
@@ -182,7 +187,10 @@ export function grantProblem(grant: {
     return `${entry.label} does not offer the ${grant.scope} scope.`;
   }
   if (grant.actions.length === 0) return `${entry.label} grants no action.`;
-  if (!grant.actions.includes('view')) {
+  const exportOnly =
+    grant.module === EXPORT_ONLY_MODULE &&
+    grant.actions.every((action) => action === 'export');
+  if (!grant.actions.includes('view') && !exportOnly) {
     return `${entry.label} grants an action without View.`;
   }
   if (new Set(grant.actions).size !== grant.actions.length) {

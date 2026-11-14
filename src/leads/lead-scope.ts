@@ -67,14 +67,17 @@ export function leadScopeWhere(
     case UserRole.MARKETING_ANALYST:
       return { ...visible, ...openPipelinesWhere(user) };
 
+    // MIS reads every lead in the pipelines open to it (R1-D1: a restricted pipeline stays closed
+    // unless it grants MIS), archived ones only through the Archived filter like everyone else.
+    // MIS reaches a lead route only when the coordinated mode enforces (A1).
+    case UserRole.MIS:
+      return { ...visible, ...openPipelinesWhere(user) };
     // The operational roles hold no sales access (ADR-0084): no lead matches. Their
-    // Logistics and Accounts records will carry their own scope. MIS holds nothing until its
-    // permissions are approved (ADR-0102).
+    // Logistics and Accounts records carry their own scope.
     case UserRole.LOGISTICS_MANAGER:
     case UserRole.LOGISTICS_EXECUTIVE:
     case UserRole.ACCOUNTS_EXECUTIVE:
     case UserRole.QC:
-    case UserRole.MIS:
       return { ...visible, id: { in: [] } };
   }
 }

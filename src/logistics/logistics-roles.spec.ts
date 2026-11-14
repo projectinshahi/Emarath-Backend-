@@ -78,12 +78,22 @@ describe('the Logistics permission split', () => {
     }
   });
 
-  it('lets the roles that dispatch export the QC-verified orders for the delivery partner, and nobody else (3PL-01)', () => {
+  it('lets the roles that dispatch export the QC-verified orders for the delivery partner, MIS read-only (R1), and nobody else (3PL-01)', () => {
     expect([...EXPORT_ROLES]).toEqual([
       UserRole.LOGISTICS_MANAGER,
       UserRole.LOGISTICS_EXECUTIVE,
       UserRole.SUPERADMIN,
+      UserRole.MIS,
     ]);
+    // The export list is its own: adding MIS must never reach the shipment actions.
+    expect([...SHIPMENT_ROLES]).toEqual([
+      UserRole.LOGISTICS_MANAGER,
+      UserRole.LOGISTICS_EXECUTIVE,
+      UserRole.SUPERADMIN,
+    ]);
+    for (const roles of Object.values(ACTION_ROLES)) {
+      expect(roles).not.toContain(UserRole.MIS);
+    }
     for (const role of [
       UserRole.SALES_MANAGER,
       UserRole.SALES_AGENT,

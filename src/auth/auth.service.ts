@@ -1,4 +1,5 @@
 import {
+  Inject,
   Injectable,
   Logger,
   ServiceUnavailableException,
@@ -31,6 +32,11 @@ import {
   effectivePermissions,
   ORG_ROLE_PERMISSIONS_SELECT,
 } from '../permissions/effective-permissions';
+import {
+  PERMISSION_GUARD_ENFORCEMENT,
+  PERMISSION_GUARD_MODE,
+  type PermissionGuardMode,
+} from '../permissions/permissions.guard';
 
 /** bcrypt work factor for a stored password hash (matches the seed's rounds). */
 const BCRYPT_ROUNDS = 10;
@@ -69,7 +75,9 @@ function sessionEvent(
 /**
  * The profile returned on login/refresh — never includes the password hash (AC5). `permissions`
  * (B2A / ADR-0102) lets the frontend present what the account may do; the server re-reads them on
- * every request and never accepts them back.
+ * every request and never accepts them back. `permissionMode` is the coordinated mode (P1): the
+ * frontend applies `permissions` to what it shows only when it is `enforce`, so the screens never
+ * hide what the server still allows.
  */
 export interface PublicUser {
   id: string;
@@ -77,6 +85,7 @@ export interface PublicUser {
   email: string;
   role: UserRole;
   permissions: EffectivePermissions;
+  permissionMode: PermissionGuardMode;
 }
 
 /** A started or renewed session: an access token, a refresh token, and the profile. */
@@ -123,6 +132,9 @@ export class AuthService {
     private readonly passwordResets: PasswordResetService,
     private readonly mailer: MailerService,
     private readonly config: ConfigService,
+    // A spec that builds the service by hand gets the shipped mode.
+    @Inject(PERMISSION_GUARD_MODE)
+    private readonly permissionMode: PermissionGuardMode = PERMISSION_GUARD_ENFORCEMENT,
   ) {}
 
   /**
@@ -196,7 +208,7 @@ export class AuthService {
     return {
       accessToken,
       refreshToken,
-      user: toPublicUser(user, account.orgRole),
+      user: toPublicUser(user, account.orgRole, this.permissionMode),
     };
   }
 
@@ -271,7 +283,7 @@ export class AuthService {
     return {
       accessToken,
       refreshToken,
-      user: toPublicUser(user, user.orgRole),
+      user: toPublicUser(user, user.orgRole, this.permissionMode),
     };
   }
 
@@ -426,8 +438,9 @@ export class AuthService {
 }
 
 function toPublicUser(
-  user: Omit<PublicUser, 'permissions'>,
+  user: Omit<PublicUser, 'permissions' | 'permissionMode'>,
   orgRole: Parameters<typeof effectivePermissions>[0]['orgRole'],
+  permissionMode: PermissionGuardMode,
 ): PublicUser {
   return {
     id: user.id,
@@ -435,5 +448,6 @@ function toPublicUser(
     email: user.email,
     role: user.role,
     permissions: effectivePermissions({ role: user.role, orgRole }),
+    permissionMode,
   };
 }

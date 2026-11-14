@@ -153,7 +153,9 @@ describe('Access parity with the default permissions (B2A)', () => {
     },
   );
 
-  it.each(ROLES)(
+  // MIS (R1) holds the client's column, not today's access: some of its grants (Customers, the
+  // Export of orders, dispatch, QC, payments and the audit log) have no route yet, by design.
+  it.each(ROLES.filter((role) => role !== UserRole.MIS))(
     '%s: holds no grant that no reachable route uses, apart from the View it requires',
     (role) => {
       const used = new Set(
@@ -178,22 +180,24 @@ describe('Access parity with the default permissions (B2A)', () => {
     },
   );
 
-  it('admits MIS to the public routes only, through both checks together', () => {
+  it('admits MIS to the public routes only while the coordinated mode is shadow (A1)', () => {
     const reached = ROUTES.filter(
-      (route) =>
-        !isPublic(route) &&
-        admits(rolesGuard, route, UserRole.MIS) &&
-        admits(enforcing, route, UserRole.MIS),
+      (route) => !isPublic(route) && admits(rolesGuard, route, UserRole.MIS),
     ).map((route) => route.label);
     expect(reached).toEqual([]);
-    // Neither check opens a declared module route to it on its own.
-    const declared = ROUTES.filter(
+  });
+
+  it('lets MIS, when enforcing, through reads and its own preferences only (R1)', () => {
+    const enforcingRoles = new RolesGuard(reflector, 'enforce');
+    const writes = ROUTES.filter(
       (route) =>
-        requiredOf(route) !== undefined &&
-        (admits(rolesGuard, route, UserRole.MIS) ||
-          admits(enforcing, route, UserRole.MIS)),
+        !isPublic(route) &&
+        !isSelfService(route) &&
+        route.method !== 'GET' &&
+        admits(enforcingRoles, route, UserRole.MIS) &&
+        admits(enforcing, route, UserRole.MIS),
     ).map((route) => route.label);
-    expect(declared).toEqual([]);
+    expect(writes).toEqual([]);
   });
 });
 
@@ -214,7 +218,9 @@ describe('The role_permissions migration (B2A)', () => {
     ]
       .map((m) => m.slice(1).join(' '))
       .sort();
+    // MIS's column (R1) was never stored: the resolver serves it from the defaults.
     const expected = Object.entries(DEFAULT_ROLE_PERMISSIONS)
+      .filter(([role]) => role !== UserRole.MIS)
       .flatMap(([role, grants]) =>
         grants.map((grant) => {
           const row = grantToRow(grant);

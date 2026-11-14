@@ -1,8 +1,6 @@
-import { readdirSync, readFileSync } from 'fs';
+import { readFileSync } from 'fs';
 import { join } from 'path';
-import { ForbiddenException, RequestMethod } from '@nestjs/common';
-import type { ExecutionContext, Type } from '@nestjs/common';
-import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import type { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { UserRole } from '../generated/prisma/client';
 import { IS_PUBLIC_KEY } from '../auth/public.decorator';
@@ -17,6 +15,11 @@ import {
   RequiredPermission,
   SELF_SERVICE_KEY,
 } from './require-permission.decorator';
+import {
+  admits as guardAdmits,
+  discoverRoutes,
+  Route,
+} from '../../test/permissions/route-matrix';
 
 /**
  * B2A (ADR-0102): every route the app serves, against the real @Roles(), @Public(),
@@ -33,54 +36,10 @@ import {
  *     the catalogue requires beside another action;
  *   - the migration inserts exactly the default grants.
  */
-type Route = {
-  label: string;
-  handler: (...args: unknown[]) => unknown;
-  controllerClass: Type<unknown>;
-};
-
-function controllerFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory())
-      return entry.name === 'generated' ? [] : controllerFiles(path);
-    return entry.name.endsWith('.controller.ts') ? [path] : [];
-  });
-}
-
-function discoverRoutes(): Route[] {
-  const routes: Route[] = [];
-  for (const file of controllerFiles(join(__dirname, '..'))) {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const exports = require(file) as Record<string, unknown>;
-    for (const value of Object.values(exports)) {
-      if (typeof value !== 'function') continue;
-      const base = Reflect.getMetadata(PATH_METADATA, value) as
-        string | undefined;
-      if (base === undefined) continue;
-      const proto = (value as { prototype: Record<string, unknown> }).prototype;
-      for (const name of Object.getOwnPropertyNames(proto)) {
-        const handler = proto[name];
-        if (typeof handler !== 'function') continue;
-        const method = Reflect.getMetadata(METHOD_METADATA, handler) as
-          RequestMethod | undefined;
-        if (method === undefined) continue;
-        const path = Reflect.getMetadata(PATH_METADATA, handler) as string;
-        routes.push({
-          label: `${RequestMethod[method]} /api/${[base, path].filter((p) => p && p !== '/').join('/')}`,
-          handler: handler as Route['handler'],
-          controllerClass: value as Type<unknown>,
-        });
-      }
-    }
-  }
-  return routes;
-}
-
 const reflector = new Reflector();
 const rolesGuard = new RolesGuard(reflector);
 const enforcing = new PermissionsGuard(reflector, 'enforce');
-const ROUTES = discoverRoutes();
+const ROUTES = discoverRoutes(join(__dirname, '..'));
 const ROLES = Object.values(UserRole);
 
 const targets = (route: Route) => [route.handler, route.controllerClass];
@@ -106,17 +65,7 @@ function admits(
     team: null,
     permissions: effectivePermissions({ role }),
   };
-  const context = {
-    getHandler: () => route.handler,
-    getClass: () => route.controllerClass,
-    switchToHttp: () => ({ getRequest: () => ({ user }) }),
-  } as unknown as ExecutionContext;
-  try {
-    return guard.canActivate(context);
-  } catch (error) {
-    if (error instanceof ForbiddenException) return false;
-    throw error;
-  }
+  return guardAdmits(guard, route, user);
 }
 
 describe('Route permission coverage (B2A)', () => {
@@ -176,6 +125,7 @@ describe('Route permission coverage (B2A)', () => {
     }
     const route: Route = {
       label: 'GET /api/undeclared',
+      method: 'GET',
       handler: new Undeclared().handle,
       controllerClass: Undeclared,
     };

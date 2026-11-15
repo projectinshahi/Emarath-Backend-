@@ -18,6 +18,9 @@ import { UserRole } from '../../generated/prisma/client';
  */
 export const MAX_ROLE_DEPTH = 6;
 
+/** The longest description a role keeps. */
+export const MAX_ROLE_DESCRIPTION = 500;
+
 /** Create one role, optionally beneath an existing one. */
 export class CreateRoleDto {
   @IsString()
@@ -36,6 +39,14 @@ export class CreateRoleDto {
   @IsOptional()
   @IsUUID('all', { message: 'parentId must be a role id' })
   parentId?: string;
+
+  /** What the role is for; blank keeps none. Describes only: it grants nothing. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ROLE_DESCRIPTION, {
+    message: `description must be ${MAX_ROLE_DESCRIPTION} characters or fewer`,
+  })
+  description?: string;
 }
 
 /** Rename a role, re-point it at a different base role, or move it under a new parent. */
@@ -57,6 +68,14 @@ export class UpdateRoleDto {
   @IsOptional()
   @IsUUID('all', { message: 'parentId must be a role id' })
   parentId?: string | null;
+
+  /** A new description; `null` or blank removes it, absent leaves it. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_ROLE_DESCRIPTION, {
+    message: `description must be ${MAX_ROLE_DESCRIPTION} characters or fewer`,
+  })
+  description?: string | null;
 }
 
 /** Drag/drop result: where the role landed. */
@@ -78,6 +97,8 @@ export interface RoleNode {
   baseRole: UserRole;
   /** A built-in role (ADR-0101): it keeps its base role and cannot be deleted; renaming is fine. */
   builtIn: boolean;
+  /** What the role is for, or null when none is set. */
+  description: string | null;
   parentId: string | null;
   position: number;
   /** 1-based depth, computed server-side so the UI never derives its own level colours. */

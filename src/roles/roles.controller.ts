@@ -40,6 +40,13 @@ export class RolesController {
     return this.service.list();
   }
 
+  /** GET /api/roles/:id — one role: name, description, base role, members, author. */
+  @RequirePermission('user-management', 'view')
+  @Get(':id')
+  detail(@Param('id', ParseUUIDPipe) id: string): Promise<RoleNode> {
+    return this.service.detail(id);
+  }
+
   /** POST /api/roles — add a root role, or a child of `parentId`. */
   @RequirePermission('user-management', 'create')
   @Post()

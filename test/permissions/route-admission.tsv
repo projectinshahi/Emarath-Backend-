@@ -135,6 +135,7 @@ GET /api/reports/sales-pipeline/export	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/reports/team-performance	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/reports/team-performance/filter-options	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/roles	YY	--	--	--	--	--	--	--	--	--
+GET /api/roles/:id	YY	--	--	--	--	--	--	--	--	--
 GET /api/saved-filters	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/settings/activity-reminders/follow-up-types	YY	--	--	--	--	--	--	--	--	--
 GET /api/settings/activity-reminders/general	YY	--	--	--	--	--	--	--	--	--

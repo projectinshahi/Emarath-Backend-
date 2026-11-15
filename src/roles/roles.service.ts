@@ -31,6 +31,7 @@ const ROLE_SELECT = {
   id: true,
   name: true,
   baseRole: true,
+  description: true,
   systemKey: true,
   parentId: true,
   position: true,
@@ -55,13 +56,25 @@ function refusalMessage(refusal: RoleRefusal, deleting: boolean): string {
 
 type RoleRow = Prisma.RoleGetPayload<{ select: typeof ROLE_SELECT }>;
 
-/** A role as its history records it (AUD-01): what it is called, grants and hangs under. */
+/** A role as its history records it (AUD-01): what it is called and for, grants and hangs under. */
 function roleState(role: {
   name: string;
   baseRole: string;
   parentId: string | null;
+  description: string | null;
 }): AuditState {
-  return { name: role.name, baseRole: role.baseRole, parentId: role.parentId };
+  return {
+    name: role.name,
+    baseRole: role.baseRole,
+    parentId: role.parentId,
+    description: role.description,
+  };
+}
+
+/** A description as stored: trimmed, and none when blank. */
+function storedDescription(value: string | null | undefined): string | null {
+  const text = value?.trim();
+  return text ? text : null;
 }
 
 function roleEvent(
@@ -103,6 +116,11 @@ export class RolesService {
     private readonly currentUser: CurrentUserService,
   ) {}
 
+  /** One live role as the tree shows it: name, description, base role, members. */
+  detail(id: string): Promise<RoleNode> {
+    return this.requireNode(id);
+  }
+
   /** The whole hierarchy, ordered so siblings arrive in their stored order. */
   async list(): Promise<RoleNode[]> {
     const rows = await this.prisma.role.findMany({
@@ -137,8 +155,15 @@ export class RolesService {
           parentId,
           position: this.nextPosition(rows, parentId),
           createdById: actor.id,
+          description: storedDescription(dto.description),
         },
-        select: { id: true, name: true, baseRole: true, parentId: true },
+        select: {
+          id: true,
+          name: true,
+          baseRole: true,
+          parentId: true,
+          description: true,
+        },
       });
       // A new role starts with its base role's grants (ADR-0102), the access its members get today.
       const granted = await resetRolePermissions(
@@ -181,6 +206,9 @@ export class RolesService {
     const data: Prisma.RoleUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name.trim();
     if (dto.baseRole !== undefined) data.baseRole = dto.baseRole;
+    if (dto.description !== undefined) {
+      data.description = storedDescription(dto.description);
+    }
 
     // `parentId` present means "re-parent" (null promotes to root); absent means "leave it".
     if (dto.parentId !== undefined) {
@@ -199,7 +227,12 @@ export class RolesService {
     const refusal = await this.prisma.$transaction(
       async (tx): Promise<RoleRefusal | null> => {
         await tx.$queryRaw`SELECT id FROM roles WHERE id = ${id}::uuid FOR UPDATE`;
-        const select = { name: true, baseRole: true, parentId: true } as const;
+        const select = {
+          name: true,
+          baseRole: true,
+          parentId: true,
+          description: true,
+        } as const;
         const before = await tx.role.findUniqueOrThrow({
           where: { id },
           select: { ...select, systemKey: true },
@@ -346,7 +379,12 @@ export class RolesService {
       if (removed.count !== 1) throw new NotFoundException('Role not found.');
       const before = await tx.role.findUniqueOrThrow({
         where: { id },
-        select: { name: true, baseRole: true, parentId: true },
+        select: {
+          name: true,
+          baseRole: true,
+          parentId: true,
+          description: true,
+        },
       });
       await recordAuditEvents(tx, [
         roleEvent(id, 'DELETED', actor, 'roles.delete', {
@@ -522,6 +560,7 @@ export class RolesService {
         name: row.name,
         baseRole: row.baseRole,
         builtIn: row.systemKey !== null,
+        description: row.description,
         parentId: row.parentId,
         position: row.position,
         level: this.depthOf(parents, row.id),

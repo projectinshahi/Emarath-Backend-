@@ -7,6 +7,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CurrentUserService } from '../auth/current-user';
 import { UserRole } from '../generated/prisma/client';
 import { RolesService } from './roles.service';
+import { CreateRoleDto, UpdateRoleDto } from './dto/role.dto';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { DEFAULT_ROLE_PERMISSIONS } from '../permissions/default-role-permissions';
 import { grantToRow } from '../permissions/effective-permissions';
 
@@ -752,5 +755,167 @@ describe('RolesService — role grants (B2A / ADR-0102)', () => {
 
     expect(mocks.permissionDeleteMany).not.toHaveBeenCalled();
     expect(mocks.permissionCreateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('RolesService — role description', () => {
+  it('stores a trimmed description on create and records it in CREATED', async () => {
+    const mocks = makeService();
+    mocks.roleFindMany
+      .mockResolvedValueOnce(graph())
+      .mockResolvedValue(fullRows());
+    mocks.roleFindFirst.mockResolvedValue(null);
+    mocks.roleCreate.mockImplementation(
+      (args: { data: { description: string | null } }) =>
+        Promise.resolve({
+          id: CHILD,
+          name: 'User',
+          baseRole: UserRole.SALES_AGENT,
+          parentId: ROOT,
+          description: args.data.description,
+        }),
+    );
+
+    await mocks.service.create({
+      name: 'User',
+      baseRole: UserRole.SALES_AGENT,
+      parentId: ROOT,
+      description: '  Handles walk-in customers  ',
+    });
+
+    const [{ data }] = mocks.roleCreate.mock.calls[0] as [
+      { data: { description: string | null } },
+    ];
+    expect(data.description).toBe('Handles walk-in customers');
+    const [{ data: events }] = mocks.auditCreateMany.mock.calls[0] as [
+      { data: { action: string; after: Record<string, unknown> }[] },
+    ];
+    expect(events[0].after.description).toBe('Handles walk-in customers');
+  });
+
+  it.each([
+    ['blank', '   '],
+    ['absent', undefined],
+  ])('stores no description when it is %s', async (_, description) => {
+    const mocks = makeService();
+    mocks.roleFindMany
+      .mockResolvedValueOnce(graph())
+      .mockResolvedValue(fullRows());
+    mocks.roleFindFirst.mockResolvedValue(null);
+    mocks.roleCreate.mockResolvedValue({
+      id: CHILD,
+      name: 'User',
+      baseRole: UserRole.SALES_AGENT,
+      parentId: ROOT,
+      description: null,
+    });
+
+    await mocks.service.create({
+      name: 'User',
+      baseRole: UserRole.SALES_AGENT,
+      description,
+    });
+
+    const [{ data }] = mocks.roleCreate.mock.calls[0] as [
+      { data: { description: string | null } },
+    ];
+    expect(data.description).toBeNull();
+  });
+
+  it('records a description change as UPDATED with only that field, built-in roles included', async () => {
+    const mocks = makeService();
+    mocks.roleFindMany
+      .mockResolvedValueOnce(graph())
+      .mockResolvedValue(fullRows());
+    mocks.roleFindUniqueOrThrow.mockResolvedValue({
+      name: 'User',
+      baseRole: UserRole.SALES_AGENT,
+      parentId: ROOT,
+      description: null,
+      systemKey: 'SALES_AGENT',
+    });
+    mocks.roleUpdate.mockResolvedValue({
+      name: 'User',
+      baseRole: UserRole.SALES_AGENT,
+      parentId: ROOT,
+      description: 'Field sales',
+    });
+
+    await mocks.service.update(CHILD, { description: 'Field sales' });
+
+    const [{ data }] = mocks.roleUpdate.mock.calls[0] as [
+      { data: Record<string, unknown> },
+    ];
+    expect(data).toEqual({ description: 'Field sales' });
+    expect(mocks.auditCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          entityId: CHILD,
+          action: 'UPDATED',
+          source: 'roles.update',
+          before: { description: null },
+          after: { description: 'Field sales' },
+        }),
+      ],
+    });
+    // A description changes nothing about access: no grants are touched.
+    expect(mocks.permissionDeleteMany).not.toHaveBeenCalled();
+    expect(mocks.permissionCreateMany).not.toHaveBeenCalled();
+  });
+
+  it('clears the description with null', async () => {
+    const mocks = makeService();
+    mocks.roleFindMany
+      .mockResolvedValueOnce(graph())
+      .mockResolvedValue(fullRows());
+    mocks.roleUpdate.mockResolvedValue({
+      name: 'User',
+      baseRole: UserRole.SALES_AGENT,
+      parentId: ROOT,
+      description: null,
+    });
+
+    await mocks.service.update(CHILD, { description: null });
+
+    const [{ data }] = mocks.roleUpdate.mock.calls[0] as [
+      { data: Record<string, unknown> },
+    ];
+    expect(data).toEqual({ description: null });
+  });
+
+  it('returns one role with its description, and 404 for an unknown one', async () => {
+    const mocks = makeService();
+    mocks.roleFindMany.mockResolvedValue(
+      fullRows().map((row) => ({
+        ...row,
+        description: row.id === CHILD ? 'Field sales' : null,
+      })),
+    );
+
+    await expect(mocks.service.detail(CHILD)).resolves.toMatchObject({
+      id: CHILD,
+      name: 'User',
+      description: 'Field sales',
+      builtIn: false,
+    });
+    await expect(
+      mocks.service.detail('eeeeeeee-1111-4111-8111-eeeeeeeeeeee'),
+    ).rejects.toThrow('Role not found.');
+  });
+
+  it('refuses a description over 500 characters', async () => {
+    const errors = await validate(
+      plainToInstance(UpdateRoleDto, { description: 'x'.repeat(501) }),
+    );
+    expect(errors.map((error) => error.property)).toEqual(['description']);
+    expect(
+      await validate(
+        plainToInstance(CreateRoleDto, {
+          name: 'R',
+          baseRole: UserRole.SALES_AGENT,
+          description: 'x'.repeat(500),
+        }),
+      ),
+    ).toEqual([]);
   });
 });

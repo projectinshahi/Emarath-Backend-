@@ -201,6 +201,9 @@ model Role {
   name     String   @unique @db.VarChar(120)
   baseRole UserRole @map("base_role")
 
+  /// What the role is for, in the Admin's words: shown with the role, no effect on access.
+  description String? @db.VarChar(500)
+
   /// Set on a built-in role only (ADR-0101): its identity, so the seed finds it whatever an
   /// admin renames it to. A built-in keeps its base role and cannot be deleted; null means a
   /// custom role made on the Roles & Permissions screen.

@@ -7,10 +7,14 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
 } from '@nestjs/common';
 import { UserRole } from '../generated/prisma/client';
 import { Roles } from '../auth/roles.decorator';
+import { RoleGrantsService } from './role-grants.service';
 import { RolesService } from './roles.service';
+import type { RolePermissionsResponse } from './dto/role-grants.dto';
+import { SetRoleGrantsDto } from './dto/role-grants.dto';
 import {
   CreateRoleDto,
   MoveRoleDto,
@@ -31,7 +35,10 @@ import { RequirePermission } from '../permissions/require-permission.decorator';
 @Controller('roles')
 @Roles(UserRole.SUPERADMIN)
 export class RolesController {
-  constructor(private readonly service: RolesService) {}
+  constructor(
+    private readonly service: RolesService,
+    private readonly grants: RoleGrantsService,
+  ) {}
 
   /** GET /api/roles — the whole hierarchy, shallowest level first. */
   @RequirePermission('user-management', 'view')
@@ -45,6 +52,25 @@ export class RolesController {
   @Get(':id')
   detail(@Param('id', ParseUUIDPipe) id: string): Promise<RoleNode> {
     return this.service.detail(id);
+  }
+
+  /** GET /api/roles/:id/permissions — the role's module grants, its base role's defaults and HOLD parts. */
+  @RequirePermission('user-management', 'view')
+  @Get(':id/permissions')
+  permissions(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<RolePermissionsResponse> {
+    return this.grants.get(id);
+  }
+
+  /** PUT /api/roles/:id/permissions — replace a custom role's grants, within its base role (O4). */
+  @RequirePermission('user-management', 'edit')
+  @Put(':id/permissions')
+  setPermissions(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SetRoleGrantsDto,
+  ): Promise<RolePermissionsResponse> {
+    return this.grants.set(id, dto);
   }
 
   /** POST /api/roles — add a root role, or a child of `parentId`. */

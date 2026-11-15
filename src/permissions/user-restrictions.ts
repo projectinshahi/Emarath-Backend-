@@ -21,7 +21,7 @@ export interface UserRestriction {
 /** Narrowest first: assigned shipments, then created by or assigned to the user, then team, all. */
 type Cap = PermissionScope | 'NONE';
 
-const SCOPE_WIDTH: Record<Cap, number> = {
+export const SCOPE_WIDTH: Record<Cap, number> = {
   NONE: 0,
   ASSIGNED: 1,
   OWN: 2,

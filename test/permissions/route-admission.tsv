@@ -138,6 +138,7 @@ GET /api/reports/team-performance	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/reports/team-performance/filter-options	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/roles	YY	--	--	--	--	--	--	--	--	--
 GET /api/roles/:id	YY	--	--	--	--	--	--	--	--	--
+GET /api/roles/:id/permissions	YY	--	--	--	--	--	--	--	--	--
 GET /api/saved-filters	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/settings/activity-reminders/follow-up-types	YY	--	--	--	--	--	--	--	--	--
 GET /api/settings/activity-reminders/general	YY	--	--	--	--	--	--	--	--	--
@@ -253,6 +254,7 @@ POST /api/teams/rename	YY	--	--	--	--	--	--	--	--	--
 POST /api/users	YY	--	--	--	--	--	--	--	--	--
 POST /api/users/:id/avatar	YY	--	--	--	--	--	--	--	--	--
 PUT /api/leads/:id	YY	YY	YY	YY	YY	--	--	--	--	--
+PUT /api/roles/:id/permissions	YY	--	--	--	--	--	--	--	--	--
 PUT /api/settings/activity-reminders/general	YY	--	--	--	--	--	--	--	--	--
 PUT /api/settings/application-controls/dashboard	YY	--	--	--	--	--	--	--	--	--
 PUT /api/settings/application-controls/general	YY	--	--	--	--	--	--	--	--	--

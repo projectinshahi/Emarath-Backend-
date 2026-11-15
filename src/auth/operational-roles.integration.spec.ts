@@ -120,6 +120,8 @@ const ADMIN_ONLY_CONTROLLERS = new Set([
   'UsersController',
   // Per-user restrictions (UPR-1): part of team-member administration, every route Admin only.
   'UserRestrictionsController',
+  // The access review: a read of team-member administration, every route Admin only.
+  'AccessReviewController',
 ]);
 const OPEN_ON_ADMIN_CONTROLLERS = new Set([
   'GET /api/lead-forms/default',

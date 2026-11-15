@@ -24,7 +24,7 @@ import type {
 } from './dto/user-restriction.dto';
 import { lockUser, userEvent } from './user-audit';
 
-const RESTRICTION_SELECT = {
+export const RESTRICTION_SELECT = {
   module: true,
   denyView: true,
   denyCreate: true,
@@ -49,12 +49,12 @@ const FLAGS: [PermissionAction, keyof RestrictionRow][] = [
 ];
 
 /** A restriction as stored and audited: its denied actions always listed. */
-type StoredRestriction = UserRestriction & { deny: string[] };
+export type StoredRestriction = UserRestriction & { deny: string[] };
 
 const asJson = (list: StoredRestriction[]): Prisma.InputJsonArray =>
   list.map((r) => ({ ...r, deny: [...r.deny] }));
 
-function toRestriction(row: RestrictionRow): StoredRestriction {
+export function toRestriction(row: RestrictionRow): StoredRestriction {
   return {
     module: row.module,
     deny: FLAGS.filter(([, flag]) => row[flag]).map(([action]) => action),

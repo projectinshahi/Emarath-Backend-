@@ -21,6 +21,8 @@ DELETE /api/tag-access/users/:userId	YY	--	--	--	--	--	--	--	--	--
 DELETE /api/tags/:id	YY	--	--	--	--	--	--	--	--	--
 DELETE /api/users/:id	YY	--	--	--	--	--	--	--	--	--
 GET /api/	PP	PP	PP	PP	PP	PP	PP	PP	PP	PP
+GET /api/access-review	YY	--	--	--	--	--	--	--	--	--
+GET /api/access-review/export	YY	--	--	--	--	--	--	--	--	--
 GET /api/accounts/records	YY	--	--	--	--	--	--	YY	--	-Y
 GET /api/accounts/records/:id	YY	--	--	--	--	--	--	YY	--	-Y
 GET /api/accounts/records/filter-options	YY	--	--	--	--	--	--	YY	--	-Y

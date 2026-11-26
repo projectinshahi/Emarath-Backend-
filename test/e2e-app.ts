@@ -68,6 +68,9 @@ export async function createE2EApp(
   role: UserRole = UserRole.SUPERADMIN,
   // The permission check runs observing only, as shipped, unless a spec asks to enforce (ADR-0102).
   permissionMode?: PermissionGuardMode,
+  // An in-memory stand-in for PrismaService, for a spec whose routes read and write rows. It must
+  // answer `$queryRaw`, which the account lookup is stubbed over.
+  prisma?: object,
 ): Promise<{
   app: INestApplication<App>;
   api: E2EAgent;
@@ -77,6 +80,7 @@ export async function createE2EApp(
   if (permissionMode) {
     builder.overrideProvider(PERMISSION_GUARD_MODE).useValue(permissionMode);
   }
+  if (prisma) builder.overrideProvider(PrismaService).useValue(prisma);
   const moduleRef = await builder.compile();
   const account = stubLiveAccounts(moduleRef);
 

@@ -75,6 +75,12 @@ export type AuditAction =
   // The Logistics Manager's correction of a dispatched order's tracking number (Q9). A
   // correction of the order's data is the generic UPDATED.
   | 'AWB_CORRECTED'
+  // The tracking number entered after dispatch (client, 2026-11-20: the AWB is generated only
+  // after dispatch), with the courier when it was given then.
+  | 'AWB_ADDED'
+  // A delivery that did not succeed (client, 2026-11-20: cancelled after three attempts), with
+  // its attempt number, reason and remarks in `metadata`. The order's attempts are these events.
+  | 'DELIVERY_ATTEMPT_FAILED'
   // The Accounts pipeline (ADR-0096): the record a delivery opens, a payment-status move, and a
   // correction — which carries its mandatory reason (Q14). Each keeps the order's `leadId`.
   | 'ACCOUNTS_CREATED'
@@ -92,6 +98,7 @@ export type AuditAction =
   | 'MOVED'
   | 'COMPLETED'
   | 'EMAIL_SENT'
+  | 'WHATSAPP_SENT'
   | 'EXPORTED'
   // Sign-ins and sign-outs (ADR-0100). Each is a USER event on the account concerned, with the
   // caller's IP address and user agent in `metadata`.

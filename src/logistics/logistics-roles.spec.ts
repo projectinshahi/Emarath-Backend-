@@ -186,6 +186,7 @@ const BY_ROLE: Partial<
       'CANCEL',
       'RTO',
       'CORRECT_AWB',
+      'RECORD_ATTEMPT',
       'CORRECT_DELIVERY_DATE',
     ],
     [S.DELIVERED]: ['CORRECT_AWB'],
@@ -194,7 +195,12 @@ const BY_ROLE: Partial<
   },
   [UserRole.LOGISTICS_EXECUTIVE]: {
     [S.QC_VERIFIED]: ['DISPATCH', 'CORRECT_DELIVERY_DATE'],
-    [S.DISPATCHED]: ['DELIVER', 'CANCEL', 'CORRECT_DELIVERY_DATE'],
+    [S.DISPATCHED]: [
+      'DELIVER',
+      'CANCEL',
+      'RECORD_ATTEMPT',
+      'CORRECT_DELIVERY_DATE',
+    ],
     [S.RTO]: ['CANCEL'],
   },
   [UserRole.SALES_MANAGER]: {
@@ -218,10 +224,112 @@ describe('allowedActions — by role and status', () => {
 
   it('gives SUPERADMIN every action the tables allow from each status — no bypass of its own', () => {
     for (const status of ALL_STATUSES) {
+      // An order that already has an AWB is offered no second entry of one.
       expect(allowedActions(status, UserRole.SUPERADMIN)).toEqual(
-        ALL_ACTIONS.filter((action) => actionStatuses(action).includes(status)),
+        ALL_ACTIONS.filter(
+          (action) =>
+            actionStatuses(action).includes(status) && action !== 'ADD_AWB',
+        ),
       );
     }
+  });
+});
+
+/*
+  Client, 2026-11-20 (answer 2.3): the AWB is generated only after dispatch, which replaces Q9's
+  "mandatory before dispatch". A dispatched order without one is offered its entry by the roles
+  that dispatch; once it has one, only the Logistics Manager's correction.
+*/
+describe('allowedActions — the AWB after dispatch', () => {
+  const offered = (status: LogisticsStatus, role: UserRole, hasAwb: boolean) =>
+    allowedActions(status, role, false, true, hasAwb);
+
+  it('offers the AWB entry, not a correction, on a dispatched order without one', () => {
+    expect(offered(S.DISPATCHED, UserRole.LOGISTICS_MANAGER, false)).toEqual([
+      'DELIVER',
+      'CANCEL',
+      'RTO',
+      'ADD_AWB',
+      'RECORD_ATTEMPT',
+      'CORRECT_DELIVERY_DATE',
+    ]);
+    expect(offered(S.DISPATCHED, UserRole.LOGISTICS_EXECUTIVE, false)).toEqual([
+      'DELIVER',
+      'CANCEL',
+      'ADD_AWB',
+      'RECORD_ATTEMPT',
+      'CORRECT_DELIVERY_DATE',
+    ]);
+    expect(offered(S.DISPATCHED, UserRole.SUPERADMIN, false)).toContain(
+      'ADD_AWB',
+    );
+  });
+
+  it('offers the correction, not a second entry, once the dispatched order has one', () => {
+    for (const role of SHIPMENT_ROLES) {
+      expect(offered(S.DISPATCHED, role, true)).not.toContain('ADD_AWB');
+    }
+    expect(offered(S.DISPATCHED, UserRole.LOGISTICS_MANAGER, true)).toContain(
+      'CORRECT_AWB',
+    );
+  });
+
+  it.each(ALL_STATUSES.filter((status) => status !== S.DISPATCHED))(
+    'offers no one the AWB entry on a %s order, with or without an AWB',
+    (status) => {
+      for (const role of ALL_ROLES) {
+        for (const hasAwb of [false, true]) {
+          expect(offered(status, role, hasAwb)).not.toContain('ADD_AWB');
+        }
+      }
+    },
+  );
+
+  it.each([S.DELIVERED, S.RTO, S.CANCELLED])(
+    'keeps the Manager’s correction on a %s order without an AWB — its only way to get one',
+    (status) => {
+      expect(offered(status, UserRole.LOGISTICS_MANAGER, false)).toContain(
+        'CORRECT_AWB',
+      );
+    },
+  );
+
+  it('offers the AWB entry to the roles that dispatch, and to no one else', () => {
+    expect(ACTION_ROLES.ADD_AWB).toEqual(SHIPMENT_ROLES);
+    for (const role of ALL_ROLES) {
+      expect(offered(S.DISPATCHED, role, false).includes('ADD_AWB')).toBe(
+        SHIPMENT_ROLES.includes(role),
+      );
+    }
+  });
+});
+
+/*
+  Client, 2026-11-20 (answer 2.4): a shipment is cancelled after three attempts after dispatch.
+  A failed attempt is recorded on a dispatched order by the roles that record its other outcomes,
+  and nowhere else; it never moves the order itself.
+*/
+describe('allowedActions — failed delivery attempts', () => {
+  it('offers recording one on a dispatched order to the roles that dispatch, and to no one else', () => {
+    expect(ACTION_ROLES.RECORD_ATTEMPT).toEqual(SHIPMENT_ROLES);
+    for (const role of ALL_ROLES) {
+      expect(
+        allowedActions(S.DISPATCHED, role).includes('RECORD_ATTEMPT'),
+      ).toBe(SHIPMENT_ROLES.includes(role));
+    }
+  });
+
+  it.each(ALL_STATUSES.filter((status) => status !== S.DISPATCHED))(
+    'offers no one an attempt on a %s order',
+    (status) => {
+      for (const role of ALL_ROLES) {
+        expect(allowedActions(status, role)).not.toContain('RECORD_ATTEMPT');
+      }
+    },
+  );
+
+  it('is an edit, not a move: no transition names it', () => {
+    expect(actionStatuses('RECORD_ATTEMPT')).toEqual([S.DISPATCHED]);
   });
 });
 
@@ -300,10 +408,24 @@ describe('allowedActions — agrees with the routes that enforce them', () => {
     CANCEL: 'cancel',
     RTO: 'rto',
     EDIT: 'edit',
+    ADD_AWB: 'addAwb',
     CORRECT_AWB: 'correctAwb',
+    RECORD_ATTEMPT: 'recordDeliveryAttempt',
     SET_DELIVERY_DATE: 'setDeliveryDate',
     CORRECT_DELIVERY_DATE: 'correctDeliveryDate',
   };
+
+  /** The AWB rule, written out on its own: entry without one, correction with one or later. */
+  const awbAllows = (
+    action: OrderAction,
+    status: LogisticsStatus,
+    hasAwb: boolean,
+  ) =>
+    action === 'ADD_AWB'
+      ? !hasAwb
+      : action === 'CORRECT_AWB'
+        ? hasAwb || status !== S.DISPATCHED
+        : true;
 
   function routeAdmits(action: OrderAction, role: UserRole): boolean {
     const handler = LogisticsOrdersController.prototype[HANDLER[action]];
@@ -322,30 +444,40 @@ describe('allowedActions — agrees with the routes that enforce them', () => {
     }
   }
 
-  it('offers an action exactly where its route admits the role and the status allows it', () => {
-    let offered = 0;
-    for (const role of ALL_ROLES) {
-      for (const status of ALL_STATUSES) {
-        const actions = allowedActions(status, role);
-        for (const action of ALL_ACTIONS) {
-          const expected =
-            routeAdmits(action, role) &&
-            actionStatuses(action).includes(status);
-          expect({
-            role,
-            status,
-            action,
-            offered: actions.includes(action),
-          }).toEqual({ role, status, action, offered: expected });
-          if (expected) offered++;
+  it.each([
+    [true, 45],
+    [false, 46],
+  ] as const)(
+    'offers an action exactly where its route admits the role and the status allows it (order has an AWB: %s)',
+    (hasAwb, count) => {
+      let offered = 0;
+      for (const role of ALL_ROLES) {
+        for (const status of ALL_STATUSES) {
+          const actions = allowedActions(status, role, false, true, hasAwb);
+          for (const action of ALL_ACTIONS) {
+            const expected =
+              routeAdmits(action, role) &&
+              actionStatuses(action).includes(status) &&
+              awbAllows(action, status, hasAwb);
+            expect({
+              role,
+              status,
+              action,
+              hasAwb,
+              offered: actions.includes(action),
+            }).toEqual({ role, status, action, hasAwb, offered: expected });
+            if (expected) offered++;
+          }
         }
       }
-    }
-    // Not vacuous: QC 2×1 each for verify and reject, resubmit 2, dispatch 3, deliver 3,
-    // cancel 3 roles × 2 statuses, RTO 2, edit 2, AWB correction 2 roles × 4 statuses, the
-    // Sales delivery date 3 roles × 2 statuses, and the Logistics date correction 3 roles × 2.
-    expect(offered).toBe(42);
-  });
+      // Not vacuous: QC 2×1 each for verify and reject, resubmit 2, dispatch 3, deliver 3,
+      // cancel 3 roles × 2 statuses, RTO 2, edit 2, AWB correction 2 roles × 4 statuses, the
+      // Sales delivery date 3 roles × 2 statuses, the Logistics date correction 3 roles × 2, and
+      // a failed delivery attempt 3 roles × 1. Without an AWB, the dispatched order trades the
+      // correction (2 roles) for the entry (3).
+      expect(offered).toBe(count);
+    },
+  );
 
   it('gates every route by the one table', () => {
     expect(ACTION_ROLES).toEqual({
@@ -357,7 +489,9 @@ describe('allowedActions — agrees with the routes that enforce them', () => {
       CANCEL: SHIPMENT_ROLES,
       RTO: MANAGER_ROLES,
       EDIT: MANAGER_ROLES,
+      ADD_AWB: SHIPMENT_ROLES,
       CORRECT_AWB: MANAGER_ROLES,
+      RECORD_ATTEMPT: SHIPMENT_ROLES,
       SET_DELIVERY_DATE: DELIVERY_DATE_ROLES,
       CORRECT_DELIVERY_DATE: DELIVERY_DATE_CORRECTION_ROLES,
     });
@@ -373,6 +507,16 @@ describe('allowedActions — agrees with the routes that enforce them', () => {
     ['DISPATCH', UserRole.LOGISTICS_EXECUTIVE, true],
     ['EDIT', UserRole.LOGISTICS_EXECUTIVE, false],
     ['CORRECT_AWB', UserRole.LOGISTICS_EXECUTIVE, false],
+    ['ADD_AWB', UserRole.LOGISTICS_EXECUTIVE, true],
+    ['ADD_AWB', UserRole.LOGISTICS_MANAGER, true],
+    ['ADD_AWB', UserRole.QC, false],
+    ['ADD_AWB', UserRole.SALES_MANAGER, false],
+    ['ADD_AWB', UserRole.ACCOUNTS_EXECUTIVE, false],
+    ['RECORD_ATTEMPT', UserRole.LOGISTICS_EXECUTIVE, true],
+    ['RECORD_ATTEMPT', UserRole.LOGISTICS_MANAGER, true],
+    ['RECORD_ATTEMPT', UserRole.QC, false],
+    ['RECORD_ATTEMPT', UserRole.SALES_AGENT, false],
+    ['RECORD_ATTEMPT', UserRole.ACCOUNTS_EXECUTIVE, false],
     ['RESUBMIT', UserRole.SALES_MANAGER, true],
     ['RESUBMIT', UserRole.SALES_AGENT, false],
     ['QC_VERIFY', UserRole.LOGISTICS_MANAGER, false],

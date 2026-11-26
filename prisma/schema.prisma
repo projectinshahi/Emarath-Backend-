@@ -143,6 +143,8 @@ model User {
   activityAssignments ActivityAssignee[]
   /// CALL-01.1: calls made or received by this agent.
   calls               Call[]
+  /// WhatsApp messages this user sent through DoubleTick (S2).
+  whatsappMessagesSent WhatsappMessage[] @relation("WhatsappMessageSentBy")
   /// AUTH-01.3: refresh-token sessions (one lineage per device).
   refreshTokens       RefreshToken[]
   /// AUTH-03.1: outstanding/used password-reset tokens.
@@ -605,6 +607,8 @@ model Lead {
   activities        Activity[]
   /// CALL-01.1: call records linked to this lead.
   calls             Call[]
+  /// WhatsApp messages sent to this lead through DoubleTick (S2).
+  whatsappMessages  WhatsappMessage[]
   /// Per-user pins (ADR-0031): one row per user who has pinned this lead so it
   /// floats to the top of their own list. Personal, never shared.
   pins              LeadPin[]
@@ -1810,9 +1814,10 @@ model LogisticsOrder {
   qcDecidedAt DateTime? @map("qc_decided_at")
   qcRemarks   String?   @map("qc_remarks") @db.VarChar(2000)
 
-  /// The tracking number: mandatory before dispatch and unique across orders (client
-  /// clarification Q9). Matched exactly as stored, after trimming — case-sensitive, provisional
-  /// pending client Q15. The plain index below is kept alongside this unique one.
+  /// The tracking number, unique across orders (client clarification Q9). Entered after dispatch
+  /// (client, 2026-11-20: it is generated only after dispatch), so a dispatched order may not have
+  /// one yet. Matched exactly as stored, after trimming — case-sensitive, provisional pending
+  /// client Q15. The plain index below is kept alongside this unique one.
   awbNumber    String?   @unique @map("awb_number") @db.VarChar(64)
   courier      String?   @db.VarChar(64)
   dispatchedAt DateTime? @map("dispatched_at")
@@ -1880,4 +1885,51 @@ model AccountsRecord {
 
   @@index([status, createdAt])
   @@map("accounts_records")
+}
+
+/// One WhatsApp message Emarath sent through DoubleTick (DoubleTick S2). Only the details the
+/// client chose to keep ("selected details only", answer 6.2): who, to whom, which template,
+/// when, and how it fared. Inbound messages are not stored (answer 5.2 is undecided).
+///
+/// The row is written BEFORE DoubleTick is called, with `providerMessageId` = the UUID the
+/// composer generated for this send, which is also the `messageId` DoubleTick is given. So a
+/// retried request finds the row and never sends twice, and a send whose answer was lost
+/// (PENDING) is settled later through DoubleTick's Get Message Status by that same id.
+model WhatsappMessage {
+  id     String @id @default(uuid()) @db.Uuid
+  leadId String @map("lead_id") @db.Uuid
+
+  /// Our UUID v4, given to DoubleTick as `messageId`. Unique: the idempotency key.
+  providerMessageId String  @unique @map("provider_message_id") @db.VarChar(64)
+  /// The message id DoubleTick reported when it accepted the message — normally ours, echoed.
+  /// Status look-ups use it when present, so a message DoubleTick filed under its own id is found.
+  dtMessageId       String? @map("dt_message_id") @db.VarChar(64)
+
+  /// The sending WhatsApp number and the recipient, digits with country code.
+  fromNumber String @map("from_number") @db.VarChar(32)
+  toNumber   String @map("to_number") @db.VarChar(32)
+
+  templateName     String @map("template_name") @db.VarChar(512)
+  templateLanguage String @map("template_language") @db.VarChar(16)
+  /// The template's body text as sent, for the Whatsapp Log's Content column.
+  content          String? @db.Text
+
+  /// PENDING (claimed, DoubleTick's answer not yet known), ENQUEUED (accepted, not yet sent),
+  /// SENT, DELIVERED, READ, FAILED.
+  status        String    @db.VarChar(16)
+  statusAt      DateTime? @map("status_at")
+  failureReason String?   @map("failure_reason") @db.VarChar(500)
+
+  sentById String? @map("sent_by_id") @db.Uuid
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  /// Restrict: a lead with WhatsApp history is archived, never hard-deleted (ADR-0083).
+  lead   Lead  @relation(fields: [leadId], references: [id], onDelete: Restrict)
+  sentBy User? @relation("WhatsappMessageSentBy", fields: [sentById], references: [id], onDelete: SetNull)
+
+  /// The lead's Whatsapp Log, newest first.
+  @@index([leadId, createdAt(sort: Desc)])
+  @@map("whatsapp_messages")
 }

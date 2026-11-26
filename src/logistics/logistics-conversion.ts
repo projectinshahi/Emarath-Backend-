@@ -69,6 +69,68 @@ export const DELIVERY_DATE_REQUIRED_MESSAGE =
 export const DELIVERY_DATE_NOT_CONVERTING_MESSAGE =
   'A Delivery Date is only accepted when the request converts a lead to WON.';
 
+/** The lead fields an order's snapshot is taken from: `ConvertibleLeadState` less its status. */
+export type OrderSnapshotSource = Omit<
+  ConvertibleLeadState,
+  'status' | 'archived'
+>;
+
+/**
+ * The order details that must be on the lead before it becomes an order (client, 2026-11-20,
+ * answer 3.1: product details and the final order amount are entered once CX confirms the order),
+ * with the lead form's labels. Whether more are required — payment method, address, the second
+ * product — is open client question S2; this list is where its answer lands.
+ */
+export const REQUIRED_ORDER_DETAILS = [
+  ['product', 'Product'],
+  ['productQty', 'QTY'],
+  ['actualAmount', 'Actual Amount'],
+] as const satisfies readonly (readonly [keyof OrderSnapshotSource, string])[];
+
+/** The labels of the required order details `state` lacks — blank counts as missing. */
+export function missingOrderDetails(
+  state: Pick<OrderSnapshotSource, (typeof REQUIRED_ORDER_DETAILS)[number][0]>,
+): string[] {
+  return REQUIRED_ORDER_DETAILS.filter(([key]) => !state[key]?.trim()).map(
+    ([, label]) => label,
+  );
+}
+
+/** "A", "A and B", "A, B and C". */
+export function listLabels(labels: readonly string[]): string {
+  return labels.length <= 1
+    ? (labels[0] ?? '')
+    : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
+}
+
+/** How many incomplete leads a refusal names before it summarises the rest. */
+const NAMED_INCOMPLETE_LEADS = 5;
+
+/**
+ * Refuses, with a 400 that rolls the whole write back, a conversion that would create an order
+ * from a lead missing a required order detail, naming the leads and what each lacks.
+ */
+function assertOrderDetails(
+  leads: { name: string; state: OrderSnapshotSource }[],
+): void {
+  const incomplete = leads
+    .map(({ name, state }) => ({ name, missing: missingOrderDetails(state) }))
+    .filter(({ missing }) => missing.length > 0);
+  if (incomplete.length === 0) return;
+  if (leads.length === 1) {
+    throw new BadRequestException(
+      `Fill in ${listLabels(incomplete[0].missing)} before converting this lead to ${CONVERTED_STATUS}.`,
+    );
+  }
+  const named = incomplete
+    .slice(0, NAMED_INCOMPLETE_LEADS)
+    .map(({ name, missing }) => `${name} (${missing.join(', ')})`);
+  const more = incomplete.length - named.length;
+  throw new BadRequestException(
+    `Fill in the order details before converting these leads to ${CONVERTED_STATUS}: ${named.join('; ')}${more > 0 ? `; and ${more} more` : ''}.`,
+  );
+}
+
 /**
  * The requested delivery day a request carries — measured against today's business day in
  * `BUSINESS_TIME_ZONE` (Asia/Dubai) — or undefined when it carries none.
@@ -150,7 +212,7 @@ export async function convertLeadsToOrders(
       leadId: id,
       convertedAt,
       convertedById,
-      ...snapshot(state),
+      ...orderSnapshot(state),
       deliveryDate: requested ? toDbDate(requested.day) : null,
     })),
     skipDuplicates: true,
@@ -162,6 +224,15 @@ export async function convertLeadsToOrders(
   if (inserted.length === 0 && requested) {
     throw new BadRequestException(DELIVERY_DATE_NOT_CONVERTING_MESSAGE);
   }
+  const stateByLead = new Map(leads.map(({ id, state }) => [id, state]));
+  // Only the orders created here: a lead that already had one (a resubmit's return to WON) is
+  // checked by the resubmit itself.
+  assertOrderDetails(
+    inserted.map((order) => {
+      const state = stateByLead.get(order.leadId)!;
+      return { name: state.name, state };
+    }),
+  );
 
   // A skipped lead already had an order; its CONVERTED event still has to name it.
   const skipped = leads
@@ -178,7 +249,6 @@ export async function convertLeadsToOrders(
   const orderIdByLead = new Map<string, string>(
     [...inserted, ...existing].map((order) => [order.leadId, order.id]),
   );
-  const stateByLead = new Map(leads.map(({ id, state }) => [id, state]));
 
   return {
     orderIdByLead,
@@ -193,7 +263,7 @@ export async function convertLeadsToOrders(
         after: {
           orderNumber: order.orderNumber,
           status: order.status,
-          ...snapshot(stateByLead.get(order.leadId)!),
+          ...orderSnapshot(stateByLead.get(order.leadId)!),
         },
       },
       // `requested` is set whenever an order was inserted (refused above otherwise).
@@ -212,11 +282,12 @@ export async function convertLeadsToOrders(
 }
 
 /**
- * The order's copy of the customer and the order itself, taken once at conversion so a later
- * edit to the lead cannot silently change what is shipped or billed (ADR-0085 B5). Two columns
- * are named for the order rather than the lead: `customerName` and `orderValue`.
+ * The order's copy of the customer and the order itself, taken at conversion so a later edit to
+ * the lead cannot silently change what is shipped or billed (ADR-0085 B5), and taken again only
+ * when Sales resubmits a QC-rejected order with its corrections (`LogisticsOrdersService.resubmit`).
+ * Two columns are named for the order rather than the lead: `customerName` and `orderValue`.
  */
-function snapshot(state: ConvertibleLeadState) {
+export function orderSnapshot(state: OrderSnapshotSource) {
   return {
     customerName: state.name,
     primaryPhone: state.primaryPhone,

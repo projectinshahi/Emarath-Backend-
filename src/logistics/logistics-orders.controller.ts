@@ -19,6 +19,7 @@ import {
   LOGISTICS_READ_ROLES,
 } from './logistics-roles';
 import {
+  AddAwbDto,
   CorrectAwbDto,
   CorrectDeliveryDateDto,
   DispatchOrderDto,
@@ -32,6 +33,7 @@ import {
   OrderReasonDto,
   QcDecisionDto,
   QcRejectDto,
+  RecordDeliveryAttemptDto,
   SetDeliveryDateDto,
   UpdateLogisticsOrderDto,
 } from './dto/logistics-order.dto';
@@ -40,8 +42,9 @@ import { RequirePermission } from '../permissions/require-permission.decorator';
 /**
  * The Logistics order API (ADR-0085), with the permissions of the client clarification of
  * 2026-10-01 (`logistics-roles.ts`). They are enforced here rather than in the UI: QC verifies
- * and rejects; both Logistics roles dispatch, deliver and cancel, and export the QC-verified
- * orders for the delivery partner; the Logistics Manager also
+ * and rejects; both Logistics roles dispatch, enter the AWB after dispatch, record failed delivery
+ * attempts, deliver and cancel, and export the QC-verified orders for the delivery partner; the
+ * Logistics Manager also
  * records RTO, edits a QC-verified order and corrects an AWB after dispatch; the Sales Manager
  * resubmits a rejected order; the sales agent and the Sales Manager set the delivery date until
  * QC verifies the order (Phase 2D); Customer Service and Marketing only read. `@Roles()` is what
@@ -163,6 +166,17 @@ export class LogisticsOrdersController {
     return this.orders.dispatch(id, dto);
   }
 
+  /** A failed delivery attempt on a dispatched order (client, 2026-11-20: cancelled after three). */
+  @RequirePermission('dispatch', 'edit')
+  @Post(':id/delivery-attempts')
+  @Roles(...ACTION_ROLES.RECORD_ATTEMPT)
+  recordDeliveryAttempt(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RecordDeliveryAttemptDto,
+  ): Promise<LogisticsOrderResponse> {
+    return this.orders.recordDeliveryAttempt(id, dto);
+  }
+
   @RequirePermission('dispatch', 'edit')
   @Post(':id/deliver')
   @Roles(...ACTION_ROLES.DELIVER)
@@ -201,6 +215,17 @@ export class LogisticsOrdersController {
     @Body() dto: UpdateLogisticsOrderDto,
   ): Promise<LogisticsOrderResponse> {
     return this.orders.edit(id, dto);
+  }
+
+  /** The AWB of a dispatched order that has none yet, entered after dispatch (client, 2026-11-20). */
+  @RequirePermission('dispatch', 'edit')
+  @Post(':id/awb')
+  @Roles(...ACTION_ROLES.ADD_AWB)
+  addAwb(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AddAwbDto,
+  ): Promise<LogisticsOrderResponse> {
+    return this.orders.addAwb(id, dto);
   }
 
   /** The Logistics Manager's correction of the AWB after dispatch (Q9). */

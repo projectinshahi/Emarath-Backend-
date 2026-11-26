@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -39,6 +40,12 @@ import {
   exportFilename,
 } from './logistics-export.columns';
 import {
+  listLabels,
+  missingOrderDetails,
+  orderSnapshot,
+  OrderSnapshotSource,
+} from './logistics-conversion';
+import {
   LOGISTICS_TRANSITIONS,
   LogisticsAction,
   ORDER_EDIT_STATUSES,
@@ -46,8 +53,10 @@ import {
   QC_REJECTED_LEAD_STATUS,
 } from './logistics-status';
 import {
+  AddAwbDto,
   CorrectAwbDto,
   CorrectDeliveryDateDto,
+  DeliveryAttemptResponse,
   DispatchOrderDto,
   EDITABLE_ORDER_FIELDS,
   ListLogisticsOrdersDto,
@@ -62,6 +71,7 @@ import {
   OrderReasonDto,
   QcDecisionDto,
   QcRejectDto,
+  RecordDeliveryAttemptDto,
   RegionCount,
   SetDeliveryDateDto,
   toLogisticsOrderResponse,
@@ -71,6 +81,25 @@ import {
 /** The delivery-partner export reads its rows in pages, and never more than the leads export's cap. */
 const EXPORT_BATCH_SIZE = 1000;
 const MAX_EXPORT_ROWS = 100_000;
+
+/** The lead fields `orderSnapshot` reads, for the resubmit's refresh from the lead. */
+const SNAPSHOT_LEAD_SELECT = {
+  name: true,
+  primaryPhone: true,
+  secondaryPhone: true,
+  email: true,
+  country: true,
+  state: true,
+  city: true,
+  street: true,
+  nationalCode: true,
+  product: true,
+  productQty: true,
+  product2: true,
+  product2Qty: true,
+  actualAmount: true,
+  paymentMethod: true,
+} satisfies Prisma.LeadSelect;
 
 /** The editable fields stored as decimals, compared by value rather than by spelling. */
 const DECIMAL_FIELDS: ReadonlySet<string> = new Set([
@@ -82,7 +111,9 @@ const DECIMAL_FIELDS: ReadonlySet<string> = new Set([
 /** Why an edit is refused from a status it may not be made in — after "This order is <status>;". */
 const EDIT_REFUSAL: Readonly<Record<OrderEdit, string>> = {
   EDIT: 'it can only be edited while QC_VERIFIED',
+  ADD_AWB: 'an AWB can only be added while DISPATCHED',
   CORRECT_AWB: 'its AWB can only be corrected after dispatch',
+  RECORD_ATTEMPT: 'a delivery attempt can only be recorded while DISPATCHED',
   SET_DELIVERY_DATE:
     'its delivery date can only be set while INITIAL or QC_REJECTED',
   CORRECT_DELIVERY_DATE:
@@ -263,6 +294,51 @@ function assertDatedFor(
   }
 }
 
+/** The audit action a failed delivery attempt is recorded as, and read back from. */
+const DELIVERY_ATTEMPT_ACTION = 'DELIVERY_ATTEMPT_FAILED';
+
+/**
+ * The failed delivery attempts of `orderIds`, first first, in one read of their audit events —
+ * the attempts' only record (append-only, never edited), so a page of orders costs one query.
+ */
+async function attemptsByOrder(
+  client: Pick<Prisma.TransactionClient, 'auditEvent'>,
+  orderIds: string[],
+): Promise<Map<string, DeliveryAttemptResponse[]>> {
+  const byOrder = new Map<string, DeliveryAttemptResponse[]>();
+  if (orderIds.length === 0) return byOrder;
+  const events = await client.auditEvent.findMany({
+    where: {
+      entityType: 'LOGISTICS_ORDER',
+      action: DELIVERY_ATTEMPT_ACTION,
+      entityId: { in: orderIds },
+    },
+    select: {
+      entityId: true,
+      createdAt: true,
+      metadata: true,
+      actor: { select: { name: true } },
+    },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  });
+  for (const event of events) {
+    const attempts = byOrder.get(event.entityId) ?? [];
+    const details = (event.metadata ?? {}) as Record<string, unknown>;
+    attempts.push({
+      attempt:
+        typeof details.attempt === 'number'
+          ? details.attempt
+          : attempts.length + 1,
+      at: event.createdAt.toISOString(),
+      by: event.actor?.name ?? null,
+      reason: typeof details.reason === 'string' ? details.reason : '',
+      remarks: typeof details.remarks === 'string' ? details.remarks : null,
+    });
+    byOrder.set(event.entityId, attempts);
+  }
+  return byOrder;
+}
+
 /** A unique-index refusal here is the AWB being taken between the check and the write. */
 async function withAwbClash<T>(write: () => Promise<T>): Promise<T> {
   try {
@@ -345,9 +421,19 @@ export class LogisticsOrdersService {
       user,
       rows.map((row) => row.leadId),
     );
+    const attempts = await attemptsByOrder(
+      this.prisma,
+      rows.map((row) => row.id),
+    );
     return {
       rows: rows.map((row) =>
-        toLogisticsOrderResponse(row, user.role, day, closed.has(row.leadId)),
+        toLogisticsOrderResponse(
+          row,
+          user.role,
+          day,
+          closed.has(row.leadId),
+          attempts.get(row.id),
+        ),
       ),
       total,
     };
@@ -562,11 +648,13 @@ export class LogisticsOrdersService {
     });
     if (!order) throw new NotFoundException('Order not found.');
     const closed = await this.closedLeadIds(this.prisma, user, [order.leadId]);
+    const attempts = await attemptsByOrder(this.prisma, [order.id]);
     return toLogisticsOrderResponse(
       order,
       user.role,
       this.businessDay(),
       closed.has(order.leadId),
+      attempts.get(order.id),
     );
   }
 
@@ -618,12 +706,13 @@ export class LogisticsOrdersService {
    * it (CD-2, Q2). The same order, never a second one — the conversion hook in the lead core
    * sees the lead become WON again and, because `lead_id` is unique, keeps the order it has.
    *
-   * Taken by the Sales Manager after Sales corrected the lead (Q1). It changes nothing on the
-   * order but its status: not QC's remarks, which stay the reason QC rejected — Sales may not
-   * edit QC data — and not the customer and order data. Q2 says QC "continues reviewing the
-   * original snapshot", which is what the order holds; nothing here copies the lead's
-   * corrections onto the order. Whether it should is open client question Q10 — this method is
-   * where the answer lands. The resubmitter's note goes on the event only.
+   * Taken by the Sales Manager after Sales corrected the lead (Q1). The corrections reach the
+   * order here (`refreshFromLead`): the client's answers of 2026-11-20 are that a rejected order
+   * is corrected and resubmitted (2.2) and that the order details flow from Sales to Logistics
+   * (3.2), which settles open question Q10 for the resubmit. Whether corrections should also
+   * flow at other times is follow-up S3. QC's remarks stay the reason QC rejected — Sales may
+   * not edit QC data — and the delivery date has its own actions. The resubmitter's note goes on
+   * the event only.
    */
   async resubmit(
     id: string,
@@ -636,12 +725,81 @@ export class LogisticsOrdersService {
       CONVERTED_STATUS,
       'logistics.resubmit',
       { remarks: dto.remarks ?? null },
+      (tx, order, user) => this.refreshFromLead(tx, order, user),
     );
   }
 
   /**
-   * Ships it: QC_VERIFIED → DISPATCHED. The DTO already refused a missing AWB; the AWB must
-   * also be unique across orders (Q9).
+   * Takes the order's snapshot again from its lead as Sales corrected it, in the resubmit's own
+   * transaction. The lead must hold the required order details (`REQUIRED_ORDER_DETAILS`), as at
+   * conversion; otherwise the resubmit is a 400 and nothing changes. Only fields whose value
+   * changes are written, and they are one UPDATED event with their before and after values, so
+   * QC's re-review can see what Sales corrected. A resubmit that corrects nothing writes nothing.
+   */
+  private async refreshFromLead(
+    tx: Prisma.TransactionClient,
+    order: { id: string; leadId: string },
+    user: CurrentUser,
+  ): Promise<void> {
+    const lead = await tx.lead.findUniqueOrThrow({
+      where: { id: order.leadId },
+      select: SNAPSHOT_LEAD_SELECT,
+    });
+    const source: OrderSnapshotSource = {
+      ...lead,
+      productQty: lead.productQty?.toString() ?? null,
+      product2Qty: lead.product2Qty?.toString() ?? null,
+      actualAmount: lead.actualAmount?.toString() ?? null,
+    };
+    const missing = missingOrderDetails(source);
+    if (missing.length > 0) {
+      throw new BadRequestException(
+        `Fill in ${listLabels(missing)} on the lead before resubmitting this order.`,
+      );
+    }
+    const current = await tx.logisticsOrder.findUnique({
+      where: { id: order.id },
+      select: LOGISTICS_ORDER_SELECT,
+    });
+    if (!current) throw new NotFoundException('Order not found.');
+
+    const before: Record<string, string | null> = {};
+    const after: Record<string, string | null> = {};
+    for (const [field, value] of Object.entries(orderSnapshot(source)) as [
+      keyof ReturnType<typeof orderSnapshot>,
+      string | null,
+    ][]) {
+      const was = current[field]?.toString() ?? null;
+      const now =
+        value === null || !DECIMAL_FIELDS.has(field)
+          ? value
+          : new Prisma.Decimal(value).toString();
+      if (was !== now) {
+        before[field] = was;
+        after[field] = now;
+      }
+    }
+    if (Object.keys(after).length === 0) return;
+
+    await tx.logisticsOrder.update({ where: { id: order.id }, data: after });
+    await recordAuditEvents(tx, [
+      {
+        entityType: 'LOGISTICS_ORDER',
+        entityId: order.id,
+        leadId: order.leadId,
+        action: 'UPDATED',
+        actor: userActor(user),
+        source: 'logistics.resubmit',
+        before,
+        after,
+      },
+    ]);
+  }
+
+  /**
+   * Ships it: QC_VERIFIED → DISPATCHED. No AWB is needed: the client generates it only after
+   * dispatch (2026-11-20, answer 2.3), and `addAwb` records it then. One sent anyway is taken and
+   * must be unique across orders (Q9).
    *
    * The AWB and courier go on the event as well as the order, so the journey says what was
    * shipped and how without a second read — the event is the record the client asked for.
@@ -650,12 +808,7 @@ export class LogisticsOrdersService {
     id: string,
     dto: DispatchOrderDto,
   ): Promise<LogisticsOrderResponse> {
-    const awbNumber = dto.awbNumber.trim();
-    if (awbNumber === '') {
-      throw new ConflictException(
-        'An AWB / tracking number is required before dispatch.',
-      );
-    }
+    const awbNumber = dto.awbNumber?.trim() || null;
     const courier = dto.courier?.trim() || null;
     return withAwbClash(() =>
       this.run(
@@ -663,9 +816,92 @@ export class LogisticsOrdersService {
         'DISPATCH',
         (now) => ({ awbNumber, courier, dispatchedAt: now }),
         { awbNumber, courier },
-        (tx) => assertAwbFree(tx, awbNumber, id),
+        awbNumber === null
+          ? undefined
+          : (tx) => assertAwbFree(tx, awbNumber, id),
       ),
     );
+  }
+
+  /**
+   * The tracking number of a dispatched order that has none yet (client, 2026-11-20: it is
+   * generated after dispatch), by the roles that dispatch. Unique across orders (Q9). The row is
+   * locked first, so two entries racing on one order cannot both write: the second finds the
+   * first's AWB and is refused. An AWB already there is changed only by the correction. A courier
+   * given with it replaces the order's; the event records both before and after.
+   */
+  async addAwb(id: string, dto: AddAwbDto): Promise<LogisticsOrderResponse> {
+    const user = await this.currentUser.resolve();
+    return withAwbClash(() =>
+      this.prisma.$transaction(async (tx) => {
+        const order = await this.lockForEdit(tx, id, user, 'ADD_AWB');
+        if (order.awbNumber !== null) {
+          throw new ConflictException(
+            `This order already has AWB ${order.awbNumber}; only a correction can change it.`,
+          );
+        }
+        await assertAwbFree(tx, dto.awbNumber, id);
+        const courier = dto.courier ?? order.courier;
+        await tx.logisticsOrder.update({
+          where: { id },
+          data: { awbNumber: dto.awbNumber, courier },
+        });
+        await recordAuditEvents(tx, [
+          {
+            entityType: 'LOGISTICS_ORDER',
+            entityId: id,
+            leadId: order.leadId,
+            action: 'AWB_ADDED',
+            actor: userActor(user),
+            source: 'logistics.awb',
+            before: { awbNumber: null, courier: order.courier },
+            after: { awbNumber: dto.awbNumber, courier },
+          },
+        ]);
+        return this.loadFull(tx, id, user);
+      }),
+    );
+  }
+
+  /**
+   * A delivery that did not succeed, on a dispatched order (client, 2026-11-20: a shipment is
+   * cancelled after three attempts after dispatch), by the roles that dispatch. The order row is
+   * locked first, so attempts are numbered one at a time: two recorded at once get 1 and 2, never
+   * the same number. The attempt is its `DELIVERY_ATTEMPT_FAILED` event, with its number, reason
+   * and remarks; the order itself does not change. Reaching `DELIVERY_ATTEMPT_LIMIT` is shown on
+   * the order, and cancelling stays the Logistics team's own action (follow-up D2).
+   */
+  async recordDeliveryAttempt(
+    id: string,
+    dto: RecordDeliveryAttemptDto,
+  ): Promise<LogisticsOrderResponse> {
+    const user = await this.currentUser.resolve();
+    return this.prisma.$transaction(async (tx) => {
+      const order = await this.lockForEdit(tx, id, user, 'RECORD_ATTEMPT');
+      const previous = await tx.auditEvent.count({
+        where: {
+          entityType: 'LOGISTICS_ORDER',
+          entityId: id,
+          action: DELIVERY_ATTEMPT_ACTION,
+        },
+      });
+      await recordAuditEvents(tx, [
+        {
+          entityType: 'LOGISTICS_ORDER',
+          entityId: id,
+          leadId: order.leadId,
+          action: DELIVERY_ATTEMPT_ACTION,
+          actor: userActor(user),
+          source: 'logistics.delivery_attempt',
+          metadata: {
+            attempt: previous + 1,
+            reason: dto.reason,
+            remarks: dto.remarks ?? null,
+          },
+        },
+      ]);
+      return this.loadFull(tx, id, user);
+    });
   }
 
   /**
@@ -921,7 +1157,10 @@ export class LogisticsOrdersService {
     });
   }
 
-  /** A transition that also writes the lead's status back, atomically. */
+  /**
+   * A transition that also writes the lead's status back, atomically. `afterMove` runs in the
+   * same transaction once the move has been made (the resubmit's refresh from the lead).
+   */
   private async runWithLead(
     id: string,
     action: LogisticsAction,
@@ -929,6 +1168,11 @@ export class LogisticsOrdersService {
     leadStatus: string,
     source: string,
     details?: Prisma.InputJsonObject,
+    afterMove?: (
+      tx: Prisma.TransactionClient,
+      order: { id: string; leadId: string },
+      user: CurrentUser,
+    ) => Promise<void>,
   ): Promise<LogisticsOrderResponse> {
     const user = await this.currentUser.resolve();
     return this.prisma.$transaction(async (tx) => {
@@ -945,6 +1189,7 @@ export class LogisticsOrdersService {
         },
         async (inner) => {
           await this.move(inner, order, action, fields, user, details);
+          await afterMove?.(inner, order, user);
           await assertLeadStage(inner, order.leadId, leadStatus);
           await inner.lead.update({
             where: { id: order.leadId },
@@ -1094,11 +1339,13 @@ export class LogisticsOrdersService {
     });
     if (!order) throw new NotFoundException('Order not found.');
     const closed = await this.closedLeadIds(tx, user, [order.leadId]);
+    const attempts = await attemptsByOrder(tx, [order.id]);
     return toLogisticsOrderResponse(
       order,
       user.role,
       this.businessDay(),
       closed.has(order.leadId),
+      attempts.get(order.id),
     );
   }
 

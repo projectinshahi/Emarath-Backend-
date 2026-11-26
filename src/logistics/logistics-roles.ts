@@ -121,7 +121,13 @@ export const ACTION_ROLES: Readonly<Record<OrderAction, readonly UserRole[]>> =
     CANCEL: SHIPMENT_ROLES,
     RTO: MANAGER_ROLES,
     EDIT: MANAGER_ROLES,
+    // The roles that entered the AWB at dispatch until the client moved it after dispatch
+    // (2026-11-20). Provisional pending follow-up A1 (who enters it).
+    ADD_AWB: SHIPMENT_ROLES,
     CORRECT_AWB: MANAGER_ROLES,
+    // The roles that record the other delivery outcomes (delivered, cancelled). Provisional
+    // pending follow-up D1 (who records an attempt).
+    RECORD_ATTEMPT: SHIPMENT_ROLES,
     SET_DELIVERY_DATE: DELIVERY_DATE_ROLES,
     CORRECT_DELIVERY_DATE: DELIVERY_DATE_CORRECTION_ROLES,
   };
@@ -166,12 +172,17 @@ export const DATE_REQUIRED_ACTIONS: readonly LogisticsAction[] = [
  * closed to the caller (`leadClosed`), which a sales agent can see but not change, so the date
  * action is not offered there. And an order without a delivery date (`dated` false) is not
  * offered the moves that need one (`DATE_REQUIRED_ACTIONS`).
+ *
+ * The AWB (`hasAwb`): a dispatched order without one is offered its entry and not a correction;
+ * once it has one, the correction and not a second entry. After dispatch the correction stays
+ * offered either way, since it is the only way a later order gets its AWB.
  */
 export function allowedActions(
   status: LogisticsStatus,
   role: UserRole,
   leadClosed = false,
   dated = true,
+  hasAwb = true,
 ): OrderAction[] {
   return (Object.keys(ACTION_ROLES) as OrderAction[]).filter(
     (action) =>
@@ -181,8 +192,21 @@ export function allowedActions(
       !(
         !dated &&
         (DATE_REQUIRED_ACTIONS as readonly OrderAction[]).includes(action)
-      ),
+      ) &&
+      awbAllows(action, status, hasAwb),
   );
+}
+
+function awbAllows(
+  action: OrderAction,
+  status: LogisticsStatus,
+  hasAwb: boolean,
+): boolean {
+  if (action === 'ADD_AWB') return !hasAwb;
+  if (action === 'CORRECT_AWB') {
+    return hasAwb || status !== LogisticsStatus.DISPATCHED;
+  }
+  return true;
 }
 
 /**

@@ -12,11 +12,13 @@ import { CurrentUserService } from '../auth/current-user';
 import { PrismaService } from '../prisma/prisma.service';
 import { LogisticsOrdersService } from './logistics-orders.service';
 import {
+  DELIVERY_ATTEMPT_LIMIT,
   LOGISTICS_TRANSITIONS,
   LogisticsAction,
   TERMINAL_STATUSES,
 } from './logistics-status';
 import {
+  AddAwbDto,
   CorrectAwbDto,
   DispatchOrderDto,
   EDITABLE_ORDER_FIELDS,
@@ -25,6 +27,7 @@ import {
   OrderReasonDto,
   QcDecisionDto,
   QcRejectDto,
+  RecordDeliveryAttemptDto,
   CorrectDeliveryDateDto,
   SetDeliveryDateDto,
   UpdateLogisticsOrderDto,
@@ -58,6 +61,8 @@ interface Options {
   deniedPipelines?: string[];
   /** The lead's pipeline; Lead Pipeline when not given. */
   leadPipeline?: string;
+  /** The lead's order details as Sales corrected them, over the order's own (resubmit). */
+  leadDetails?: Record<string, unknown>;
 }
 
 /**
@@ -193,9 +198,27 @@ function makeService(options: Options = {}) {
     lead.status = args.data.status;
     return Promise.resolve({ id: LEAD });
   });
-  const leadFindUnique = jest
-    .fn()
-    .mockResolvedValue({ pipeline: leadPipeline });
+  // One read answers both the pipeline check and the resubmit's refresh from the lead: the lead's
+  // order details match the order's own unless a test corrects them (`leadDetails`).
+  const leadFindUnique = jest.fn().mockResolvedValue({
+    pipeline: leadPipeline,
+    name: 'Acme Trading',
+    primaryPhone: '971500000000',
+    secondaryPhone: null,
+    email: null,
+    country: null,
+    state: null,
+    city: 'Dubai',
+    street: null,
+    nationalCode: null,
+    product: 'Water filter',
+    productQty: new Prisma.Decimal('2'),
+    product2: null,
+    product2Qty: null,
+    actualAmount: new Prisma.Decimal('250'),
+    paymentMethod: null,
+    ...options.leadDetails,
+  });
   const stageFindUnique = jest.fn(
     (args: { where: { pipeline_name: { name: string } } }) =>
       Promise.resolve(
@@ -204,7 +227,41 @@ function makeService(options: Options = {}) {
           : { id: 'stage-1' },
       ),
   );
-  const auditCreateMany = jest.fn().mockResolvedValue({ count: 1 });
+  // The audit log, kept as written, so what a write records is what a later read finds — the
+  // failed delivery attempts are read back from it.
+  const written: Record<string, unknown>[] = [];
+  const auditCreateMany = jest.fn(
+    (args: { data: Record<string, unknown>[] }) => {
+      written.push(...args.data);
+      return Promise.resolve({ count: args.data.length });
+    },
+  );
+  const auditWhere = (where: {
+    action?: string;
+    entityId?: string | { in: string[] };
+  }) =>
+    written.filter(
+      (event) =>
+        event.action === where.action &&
+        (typeof where.entityId === 'object'
+          ? where.entityId.in.includes(event.entityId as string)
+          : event.entityId === where.entityId),
+    );
+  const auditFindMany = jest.fn(
+    (args: { where: Parameters<typeof auditWhere>[0] }) =>
+      Promise.resolve(
+        auditWhere(args.where).map((event, index) => ({
+          entityId: event.entityId,
+          createdAt: new Date(Date.UTC(2026, 10, 23, 8, index)),
+          metadata: event.metadata,
+          actor: { name: 'Lena Logistics' },
+        })),
+      ),
+  );
+  const auditCount = jest.fn(
+    (args: { where: Parameters<typeof auditWhere>[0] }) =>
+      Promise.resolve(auditWhere(args.where).length),
+  );
   // The lead already has this order, so the guard sees it and the conversion keeps it.
   const orderFindMany = jest
     .fn()
@@ -234,7 +291,11 @@ function makeService(options: Options = {}) {
       update: leadUpdate,
     },
     stage: { findUnique: stageFindUnique },
-    auditEvent: { createMany: auditCreateMany },
+    auditEvent: {
+      createMany: auditCreateMany,
+      findMany: auditFindMany,
+      count: auditCount,
+    },
   };
   const listFindMany = jest.fn().mockResolvedValue([{ ...order }]);
   const listCount = jest.fn().mockResolvedValue(1);
@@ -254,6 +315,7 @@ function makeService(options: Options = {}) {
     },
     lead: { findMany: leadFindMany },
     user: { findMany: userFindMany },
+    auditEvent: { findMany: auditFindMany },
   } as unknown as PrismaService;
 
   // The business timezone, as configuration.ts reads it from BUSINESS_TIME_ZONE.
@@ -284,6 +346,8 @@ function makeService(options: Options = {}) {
     leadFindMany,
     leadUpdate,
     auditCreateMany,
+    auditFindMany,
+    auditCount,
     createManyAndReturn,
     queryRaw,
     accountsCreate,
@@ -492,27 +556,100 @@ describe('LogisticsOrdersService — resubmit', () => {
   });
 
   /*
-    Q2: "QC continues reviewing the original snapshot." Pinned as the behaviour that answer
-    describes: the resubmit changes the order's status and nothing else, so whatever Sales
-    corrected on the lead is not copied onto the order. Whether it should be is an open client
-    question; this test is what fails when that is decided.
+    Q10, settled for the resubmit by the client's answers of 2026-11-20: a rejected order is
+    corrected and resubmitted (2.2), and the order details flow from Sales to Logistics (3.2). So
+    what Sales corrected on the lead reaches the order QC re-reviews, as one UPDATED event with
+    the before and after of exactly the fields that changed.
   */
-  it('changes only the status — the order’s customer and order data are left as captured', async () => {
-    const { service, order, orderUpdateMany } = rejected();
-    const snapshot = { ...order };
+  it('copies Sales’ corrections from the lead onto the order, as one UPDATED event QC can read', async () => {
+    const { service, order, orderUpdateMany, orderUpdate, auditCreateMany } =
+      rejected({
+        deliveryDate: DATED,
+        leadDetails: {
+          city: 'Abu Dhabi',
+          productQty: new Prisma.Decimal('3.00'),
+          actualAmount: new Prisma.Decimal('300'),
+          paymentMethod: 'Cash on Delivery',
+        },
+      });
 
     await service.resubmit(ORDER, {});
 
-    const [args] = orderUpdateMany.mock.calls[0] as [
+    // The move itself still changes only the status.
+    const [move] = orderUpdateMany.mock.calls[0] as [
       { data: Record<string, unknown> },
     ];
-    expect(Object.keys(args.data).sort()).toEqual(
+    expect(Object.keys(move.data).sort()).toEqual(
       ['status', 'statusChangedAt'].sort(),
     );
-    expect(order.customerName).toBe(snapshot.customerName);
-    expect(order.city).toBe(snapshot.city);
-    expect(order.product).toBe(snapshot.product);
+    expect(orderUpdate).toHaveBeenCalledTimes(1);
+    expect(order.city).toBe('Abu Dhabi');
+    expect(order.productQty).toBe('3');
+    expect(order.orderValue).toBe('300');
+    expect(order.paymentMethod).toBe('Cash on Delivery');
+    // Untouched: the order's own delivery date and what was already right.
+    expect(order.deliveryDate).toBe(DATED);
+    expect(order.customerName).toBe('Acme Trading');
+    expect(
+      events(auditCreateMany).filter((event) => event.action === 'UPDATED'),
+    ).toEqual([
+      expect.objectContaining({
+        entityType: 'LOGISTICS_ORDER',
+        entityId: ORDER,
+        leadId: LEAD,
+        source: 'logistics.resubmit',
+        actorId: USER,
+        before: {
+          city: 'Dubai',
+          productQty: '2',
+          orderValue: '250',
+          paymentMethod: null,
+        },
+        after: {
+          city: 'Abu Dhabi',
+          productQty: '3',
+          orderValue: '300',
+          paymentMethod: 'Cash on Delivery',
+        },
+      }),
+    ]);
   });
+
+  it('writes nothing more than the move when Sales corrected nothing', async () => {
+    const { service, orderUpdate, auditCreateMany } = rejected();
+
+    await service.resubmit(ORDER, {});
+
+    expect(orderUpdate).not.toHaveBeenCalled();
+    expect(
+      events(auditCreateMany).filter((event) => event.action === 'UPDATED'),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [
+      { product: null },
+      'Fill in Product on the lead before resubmitting this order.',
+    ],
+    [
+      { productQty: null, actualAmount: null },
+      'Fill in QTY and Actual Amount on the lead before resubmitting this order.',
+    ],
+  ])(
+    'refuses the resubmit while the lead lacks %j — the transaction rolls back',
+    async (leadDetails, message) => {
+      const { service, orderUpdate, leadUpdate } = rejected({ leadDetails });
+
+      const error: unknown = await service
+        .resubmit(ORDER, {})
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as Error).message).toBe(message);
+      expect(orderUpdate).not.toHaveBeenCalled();
+      expect(leadUpdate).not.toHaveBeenCalled();
+    },
+  );
 
   it('reads the order through the Sales Manager’s own team scope', async () => {
     const { service, orderFindFirst } = rejected();
@@ -680,16 +817,47 @@ describe('LogisticsOrdersService — dispatch and the AWB', () => {
     ]);
   });
 
-  it('refuses to dispatch without a tracking number', async () => {
-    const { service, orderUpdateMany } = makeService({
-      deliveryDate: DATED,
-      status: LogisticsStatus.QC_VERIFIED,
-    });
+  it.each([{}, { awbNumber: null }, { awbNumber: '   ' }])(
+    'dispatches without an AWB, which comes after dispatch (client 2026-11-20): %j',
+    async (body) => {
+      const { service, order, orderFindFirst, auditCreateMany } = makeService({
+        deliveryDate: DATED,
+        status: LogisticsStatus.QC_VERIFIED,
+        role: UserRole.LOGISTICS_EXECUTIVE,
+      });
 
-    await expect(
-      service.dispatch(ORDER, { awbNumber: '   ' }),
-    ).rejects.toBeInstanceOf(ConflictException);
-    expect(orderUpdateMany).not.toHaveBeenCalled();
+      const result = await service.dispatch(ORDER, {
+        ...body,
+        courier: 'Aramex',
+      });
+
+      expect(result.status).toBe(LogisticsStatus.DISPATCHED);
+      expect(order.awbNumber).toBeNull();
+      expect(order.dispatchedAt).toBeInstanceOf(Date);
+      // No AWB, so no uniqueness lookup by AWB.
+      expect(
+        orderFindFirst.mock.calls.some(
+          ([args]) => args.where.awbNumber !== undefined,
+        ),
+      ).toBe(false);
+      expect(events(auditCreateMany)).toMatchObject([
+        {
+          action: 'DISPATCHED',
+          metadata: { awbNumber: null, courier: 'Aramex' },
+        },
+      ]);
+      // The dispatched order without an AWB is offered its entry, not a correction.
+      expect(result.allowedActions).toContain('ADD_AWB');
+      expect(result.allowedActions).not.toContain('CORRECT_AWB');
+    },
+  );
+
+  it('accepts a dispatch with no AWB field, and still refuses an AWB too long for its column', async () => {
+    expect(await validate(plainToInstance(DispatchOrderDto, {}))).toEqual([]);
+    const tooLong = await validate(
+      plainToInstance(DispatchOrderDto, { awbNumber: 'A'.repeat(65) }),
+    );
+    expect(tooLong.map((error) => error.property)).toEqual(['awbNumber']);
   });
 
   it('refuses an AWB another order already holds, naming that order (Q9)', async () => {
@@ -943,6 +1111,295 @@ describe('LogisticsOrdersService — AWB correction after dispatch (Q9)', () => 
 
     expect(orderUpdate).not.toHaveBeenCalled();
     expect(auditCreateMany).not.toHaveBeenCalled();
+  });
+});
+
+/*
+  Client, 2026-11-20 (answer 2.4): a shipment is cancelled after three attempts after dispatch.
+  Each failed attempt is its own audit event, numbered under the order's row lock; the order does
+  not move, and the third attempt closes nothing by itself (follow-up D2).
+*/
+describe('LogisticsOrdersService — failed delivery attempts', () => {
+  const dispatched = () =>
+    makeService({
+      status: LogisticsStatus.DISPATCHED,
+      role: UserRole.LOGISTICS_EXECUTIVE,
+    });
+
+  it('records a failed attempt on a dispatched order as a numbered event, and returns it on the order', async () => {
+    const { service, order, auditCreateMany, orderUpdate, orderUpdateMany } =
+      dispatched();
+
+    const result = await service.recordDeliveryAttempt(ORDER, {
+      reason: 'Customer not reachable',
+      remarks: 'Called twice',
+    });
+
+    expect(events(auditCreateMany)).toEqual([
+      expect.objectContaining({
+        entityType: 'LOGISTICS_ORDER',
+        entityId: ORDER,
+        leadId: LEAD,
+        action: 'DELIVERY_ATTEMPT_FAILED',
+        source: 'logistics.delivery_attempt',
+        actorType: 'USER',
+        actorId: USER,
+        metadata: {
+          attempt: 1,
+          reason: 'Customer not reachable',
+          remarks: 'Called twice',
+        },
+      }),
+    ]);
+    expect(result.deliveryAttempts).toEqual([
+      {
+        attempt: 1,
+        at: '2026-11-23T08:00:00.000Z',
+        by: 'Lena Logistics',
+        reason: 'Customer not reachable',
+        remarks: 'Called twice',
+      },
+    ]);
+    // The order itself does not change.
+    expect(result.status).toBe(LogisticsStatus.DISPATCHED);
+    expect(order.status).toBe(LogisticsStatus.DISPATCHED);
+    expect(orderUpdate).not.toHaveBeenCalled();
+    expect(orderUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('numbers the attempts 1, 2, 3, and leaves the order dispatched at the third — cancelling stays a person’s action', async () => {
+    const { service, order } = dispatched();
+
+    await service.recordDeliveryAttempt(ORDER, { reason: 'Not home' });
+    await service.recordDeliveryAttempt(ORDER, { reason: 'Wrong address' });
+    const third = await service.recordDeliveryAttempt(ORDER, {
+      reason: 'Refused',
+    });
+
+    expect(third.deliveryAttempts.map((a) => [a.attempt, a.reason])).toEqual([
+      [1, 'Not home'],
+      [2, 'Wrong address'],
+      [3, 'Refused'],
+    ]);
+    expect(third.deliveryAttempts).toHaveLength(DELIVERY_ATTEMPT_LIMIT);
+    expect(third.status).toBe(LogisticsStatus.DISPATCHED);
+    expect(order.cancelledAt).toBeNull();
+    expect(third.allowedActions).toContain('CANCEL');
+    expect(third.allowedActions).toContain('RECORD_ATTEMPT');
+  });
+
+  it('counts the earlier attempts only once the order row is locked, so two at once never share a number', async () => {
+    const { service, queryRaw, auditCount } = dispatched();
+
+    await service.recordDeliveryAttempt(ORDER, { reason: 'Not home' });
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(auditCount).toHaveBeenCalledTimes(1);
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      auditCount.mock.invocationCallOrder[0],
+    );
+  });
+
+  it.each(
+    Object.values(LogisticsStatus).filter(
+      (status) => status !== LogisticsStatus.DISPATCHED,
+    ),
+  )('refuses an attempt on a %s order and records nothing', async (status) => {
+    const { service, auditCreateMany } = makeService({ status });
+
+    await expect(
+      service.recordDeliveryAttempt(ORDER, { reason: 'Not home' }),
+    ).rejects.toThrow(
+      `This order is ${status}; a delivery attempt can only be recorded while DISPATCHED.`,
+    );
+    expect(auditCreateMany).not.toHaveBeenCalled();
+  });
+
+  it('is a 404 for an order outside the caller’s scope', async () => {
+    const { service, auditCreateMany } = makeService({
+      status: LogisticsStatus.DISPATCHED,
+      inScope: false,
+    });
+
+    await expect(
+      service.recordDeliveryAttempt(ORDER, { reason: 'Not home' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(auditCreateMany).not.toHaveBeenCalled();
+  });
+
+  it('reads a page’s attempts in one query, and gives an order without any an empty list', async () => {
+    const { service, auditFindMany } = dispatched();
+
+    const { rows } = await service.list(query());
+
+    expect(auditFindMany).toHaveBeenCalledTimes(1);
+    const [args] = auditFindMany.mock.calls[0] as [
+      { where: Record<string, unknown> },
+    ];
+    expect(args.where).toEqual({
+      entityType: 'LOGISTICS_ORDER',
+      action: 'DELIVERY_ATTEMPT_FAILED',
+      entityId: { in: [ORDER] },
+    });
+    expect(rows[0].deliveryAttempts).toEqual([]);
+  });
+
+  it('requires a reason, trims it, and takes a blank note as none', async () => {
+    for (const body of [{}, { reason: '' }, { reason: '   ' }]) {
+      const errors = await validate(
+        plainToInstance(RecordDeliveryAttemptDto, body),
+      );
+      expect(errors.map((error) => error.property)).toEqual(['reason']);
+    }
+    const dto = plainToInstance(RecordDeliveryAttemptDto, {
+      reason: '  Not home ',
+      remarks: '  ',
+    });
+    expect(await validate(dto)).toEqual([]);
+    expect(dto).toEqual({ reason: 'Not home', remarks: null });
+    const long = await validate(
+      plainToInstance(RecordDeliveryAttemptDto, {
+        reason: 'r'.repeat(501),
+        remarks: 'n'.repeat(2001),
+      }),
+    );
+    expect(long.map((error) => error.property)).toEqual(['reason', 'remarks']);
+  });
+});
+
+describe('LogisticsOrdersService — the AWB entered after dispatch (client 2026-11-20)', () => {
+  it('records the AWB of a dispatched order without one, under the row lock, and audits it', async () => {
+    const { service, order, queryRaw, auditCreateMany } = makeService({
+      status: LogisticsStatus.DISPATCHED,
+      role: UserRole.LOGISTICS_EXECUTIVE,
+    });
+    order.courier = 'Aramex';
+
+    const result = await service.addAwb(ORDER, { awbNumber: 'AWB-77' });
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(order.awbNumber).toBe('AWB-77');
+    expect(order.courier).toBe('Aramex');
+    expect(result.status).toBe(LogisticsStatus.DISPATCHED);
+    expect(result.allowedActions).not.toContain('ADD_AWB');
+    expect(events(auditCreateMany)).toEqual([
+      expect.objectContaining({
+        entityType: 'LOGISTICS_ORDER',
+        entityId: ORDER,
+        leadId: LEAD,
+        action: 'AWB_ADDED',
+        source: 'logistics.awb',
+        actorType: 'USER',
+        actorId: USER,
+        before: { awbNumber: null, courier: 'Aramex' },
+        after: { awbNumber: 'AWB-77', courier: 'Aramex' },
+      }),
+    ]);
+  });
+
+  it('takes the courier given with the AWB, and records the change', async () => {
+    const { service, order, auditCreateMany } = makeService({
+      status: LogisticsStatus.DISPATCHED,
+    });
+
+    await service.addAwb(ORDER, { awbNumber: 'AWB-78', courier: 'DHL' });
+
+    expect(order.courier).toBe('DHL');
+    expect(events(auditCreateMany)).toMatchObject([
+      {
+        action: 'AWB_ADDED',
+        before: { awbNumber: null, courier: null },
+        after: { awbNumber: 'AWB-78', courier: 'DHL' },
+      },
+    ]);
+  });
+
+  it('refuses a second entry: an AWB already there changes only through the correction', async () => {
+    const { service, order, orderUpdate, auditCreateMany } = makeService({
+      status: LogisticsStatus.DISPATCHED,
+      awbNumber: 'AWB-1',
+    });
+
+    await expect(service.addAwb(ORDER, { awbNumber: 'AWB-2' })).rejects.toThrow(
+      'This order already has AWB AWB-1; only a correction can change it.',
+    );
+    expect(orderUpdate).not.toHaveBeenCalled();
+    expect(auditCreateMany).not.toHaveBeenCalled();
+    expect(order.awbNumber).toBe('AWB-1');
+  });
+
+  it.each(
+    Object.values(LogisticsStatus).filter(
+      (status) => status !== LogisticsStatus.DISPATCHED,
+    ),
+  )('refuses an entry on a %s order', async (status) => {
+    const { service, orderUpdate } = makeService({ status });
+
+    await expect(service.addAwb(ORDER, { awbNumber: 'AWB-2' })).rejects.toThrow(
+      `This order is ${status}; an AWB can only be added while DISPATCHED.`,
+    );
+    expect(orderUpdate).not.toHaveBeenCalled();
+  });
+
+  it('refuses an AWB another order holds, naming that order (Q9)', async () => {
+    const { service, order, orderUpdate } = makeService({
+      status: LogisticsStatus.DISPATCHED,
+      awbHolder: { awbNumber: 'AWB-TAKEN', orderNumber: 999 },
+    });
+
+    await expect(
+      service.addAwb(ORDER, { awbNumber: 'AWB-TAKEN' }),
+    ).rejects.toThrow('AWB AWB-TAKEN is already used by order #999.');
+    expect(orderUpdate).not.toHaveBeenCalled();
+    expect(order.awbNumber).toBeNull();
+  });
+
+  it('turns the unique index refusing a raced AWB into a 409', async () => {
+    const { service, orderUpdate } = makeService({
+      status: LogisticsStatus.DISPATCHED,
+    });
+    orderUpdate.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+
+    await expect(
+      service.addAwb(ORDER, { awbNumber: 'AWB-NEW' }),
+    ).rejects.toThrow('That AWB is already used by another order.');
+  });
+
+  it('is a 404 for an order outside the caller’s scope', async () => {
+    const { service, orderUpdate } = makeService({
+      status: LogisticsStatus.DISPATCHED,
+      inScope: false,
+    });
+
+    await expect(
+      service.addAwb(ORDER, { awbNumber: 'AWB-1' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(orderUpdate).not.toHaveBeenCalled();
+  });
+
+  it('requires the AWB, trims it, and takes a blank courier as none', async () => {
+    const blank = await validate(
+      plainToInstance(AddAwbDto, { awbNumber: '  ' }),
+    );
+    expect(blank.map((error) => error.property)).toEqual(['awbNumber']);
+    const dto = plainToInstance(AddAwbDto, {
+      awbNumber: ' AWB-5 ',
+      courier: '  ',
+    });
+    expect(await validate(dto)).toEqual([]);
+    expect(dto).toEqual({ awbNumber: 'AWB-5', courier: null });
+    const long = await validate(
+      plainToInstance(AddAwbDto, {
+        awbNumber: 'AWB-6',
+        courier: 'C'.repeat(65),
+      }),
+    );
+    expect(long.map((error) => error.property)).toEqual(['courier']);
   });
 });
 
@@ -2736,6 +3193,8 @@ function lockedOrder(deliveryDate?: Date) {
         audit.push(...args.data);
         return Promise.resolve({ count: args.data.length });
       },
+      // The order's read-back asks for its delivery attempts; these races record none.
+      findMany: () => Promise.resolve([]),
     },
   });
 
@@ -3047,6 +3506,7 @@ describe('LogisticsOrdersService — allowedActions on every response', () => {
     const { service } = makeService({
       status: LogisticsStatus.DISPATCHED,
       role: UserRole.LOGISTICS_MANAGER,
+      awbNumber: 'AWB-1',
     });
 
     const order = await service.get(ORDER);
@@ -3056,6 +3516,25 @@ describe('LogisticsOrdersService — allowedActions on every response', () => {
       'CANCEL',
       'RTO',
       'CORRECT_AWB',
+      'RECORD_ATTEMPT',
+      'CORRECT_DELIVERY_DATE',
+    ]);
+  });
+
+  it('gives the Logistics Manager the AWB entry instead of the correction while a dispatched order has no AWB', async () => {
+    const { service } = makeService({
+      status: LogisticsStatus.DISPATCHED,
+      role: UserRole.LOGISTICS_MANAGER,
+    });
+
+    const order = await service.get(ORDER);
+
+    expect(order.allowedActions).toEqual([
+      'DELIVER',
+      'CANCEL',
+      'RTO',
+      'ADD_AWB',
+      'RECORD_ATTEMPT',
       'CORRECT_DELIVERY_DATE',
     ]);
   });
@@ -3132,13 +3611,14 @@ describe('Logistics DTOs — what the routes refuse before the service runs', ()
     ]);
   });
 
-  // Regression: a blank AWB passed the DTO untrimmed and was refused later as a 409 conflict.
+  // Client, 2026-11-20 (2.3): the AWB comes after dispatch, so a blank one is no AWB rather than
+  // a refusal (it was a 400 under Q9). A real one sent anyway is still trimmed.
   it.each(['', '   '])(
-    'refuses a dispatch AWB of %j as invalid input (400), and trims a real one',
+    'takes a dispatch AWB of %j as none, and trims a real one',
     async (awbNumber) => {
-      expect(await invalid(DispatchOrderDto, { awbNumber })).toEqual([
-        'awbNumber',
-      ]);
+      const blank = plainToInstance(DispatchOrderDto, { awbNumber });
+      expect(await validate(blank)).toEqual([]);
+      expect(blank.awbNumber).toBeNull();
       const dto = plainToInstance(DispatchOrderDto, { awbNumber: ' AWB-1 ' });
       expect(await validate(dto)).toEqual([]);
       expect(dto.awbNumber).toBe('AWB-1');

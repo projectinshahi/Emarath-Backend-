@@ -66,6 +66,10 @@ function auditRow(overrides: Record<string, unknown> = {}) {
     status: 'New',
     lostReason: null,
     pipeline: 'Lead Pipeline',
+    // The order details a lead needs before it becomes an order (client, 2026-11-20).
+    product: 'MAGIC',
+    productQty: '1',
+    actualAmount: '100',
     deletedAt: null,
     assignments: [],
     tags: [],

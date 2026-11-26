@@ -57,6 +57,12 @@ describe('Logistics write routes (e2e)', () => {
       'dispatch',
       [UserRole.LOGISTICS_MANAGER, UserRole.LOGISTICS_EXECUTIVE],
     ],
+    ['post', 'awb', [UserRole.LOGISTICS_MANAGER, UserRole.LOGISTICS_EXECUTIVE]],
+    [
+      'post',
+      'delivery-attempts',
+      [UserRole.LOGISTICS_MANAGER, UserRole.LOGISTICS_EXECUTIVE],
+    ],
     [
       'post',
       'deliver',
@@ -157,14 +163,62 @@ describe('Logistics write routes (e2e)', () => {
     },
   );
 
-  it('refuses a dispatch with no AWB → 400', async () => {
+  /*
+    Client, 2026-11-20 (2.3): the AWB comes after dispatch, so the dispatch body no longer needs
+    one (it was refused with a 400 under Q9). What the pipe still refuses: an AWB or courier too
+    long for its column, or a field the route does not take.
+  */
+  it.each([
+    { awbNumber: 'A'.repeat(65) },
+    { courier: 'C'.repeat(65) },
+    { status: 'DISPATCHED' },
+  ])('refuses the dispatch body %j → 400', async (body) => {
     const response = await send(
       UserRole.LOGISTICS_EXECUTIVE,
       'post',
       `${ORDER}/dispatch`,
-      {},
+      body,
     );
     expect(response.status).toBe(400);
+  });
+
+  /* A failed delivery attempt: a reason is required; reason and note have their column limits. */
+  it.each([
+    {},
+    { reason: '   ' },
+    { reason: 'r'.repeat(501) },
+    { reason: 'Not home', remarks: 'n'.repeat(2001) },
+    { reason: 'Not home', attempt: 4 },
+  ])('refuses the delivery attempt %j → 400', async (body) => {
+    for (const role of [
+      UserRole.LOGISTICS_MANAGER,
+      UserRole.LOGISTICS_EXECUTIVE,
+    ]) {
+      const response = await send(
+        role,
+        'post',
+        `${ORDER}/delivery-attempts`,
+        body,
+      );
+      expect(response.status).toBe(400);
+    }
+  });
+
+  /* The AWB entered after dispatch: required, at most 64 characters, and nothing else. */
+  it.each([
+    {},
+    { awbNumber: '   ' },
+    { awbNumber: 'A'.repeat(65) },
+    { awbNumber: 'AWB-1', courier: 'C'.repeat(65) },
+    { awbNumber: 'AWB-1', status: 'DELIVERED' },
+  ])('refuses the AWB entry %j → 400', async (body) => {
+    for (const role of [
+      UserRole.LOGISTICS_MANAGER,
+      UserRole.LOGISTICS_EXECUTIVE,
+    ]) {
+      const response = await send(role, 'post', `${ORDER}/awb`, body);
+      expect(response.status).toBe(400);
+    }
   });
 
   /*

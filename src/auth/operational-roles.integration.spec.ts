@@ -144,6 +144,16 @@ const ADMIN_ONLY_ROUTES = new Set([
   'DELETE /api/leads/:id',
   'POST /api/leads/bulk/delete',
   'DELETE /api/activities/:id',
+  // DoubleTick channel check (DoubleTick S1): the configured sender as DoubleTick reports it.
+  'GET /api/whatsapp/channel',
+]);
+/*
+  Sending WhatsApp through DoubleTick, and the templates it offers (DoubleTick S2): the Sales
+  Agent/Telecaller alone (client answer 3.4) — not even the administrator, who keeps wa.me.
+*/
+const WHATSAPP_SEND_LABELS = new Set([
+  'GET /api/whatsapp/templates',
+  'POST /api/leads/:id/whatsapp',
 ]);
 const MANAGER_AND_ADMIN_ROUTES = new Set([
   'POST /api/leads/bulk/reassign',
@@ -174,11 +184,14 @@ const LOGISTICS_QC_LABELS = new Set([
   'POST /api/logistics/orders/:id/qc-reject',
 ]);
 /*
-  Both Logistics roles (client clarification 2026-10-01, Q1), and the delivery-partner export of
-  the QC-verified orders that precedes dispatch (3PL-01).
+  Both Logistics roles (client clarification 2026-10-01, Q1), the delivery-partner export of
+  the QC-verified orders that precedes dispatch (3PL-01), and the AWB and the failed delivery
+  attempts recorded after dispatch (client, 2026-11-20).
 */
 const LOGISTICS_SHIPMENT_LABELS = new Set([
   'POST /api/logistics/orders/:id/dispatch',
+  'POST /api/logistics/orders/:id/awb',
+  'POST /api/logistics/orders/:id/delivery-attempts',
   'POST /api/logistics/orders/:id/deliver',
   'POST /api/logistics/orders/:id/cancel',
   'GET /api/logistics/orders/export',
@@ -287,6 +300,8 @@ function logisticsAdmits(label: string, role: UserRole): boolean {
 
 function admittedBefore(route: Route, role: UserRole): boolean {
   if (isLogisticsRoute(route.label)) return logisticsAdmits(route.label, role);
+  if (WHATSAPP_SEND_LABELS.has(route.label))
+    return role === UserRole.SALES_AGENT;
   if (role === UserRole.SUPERADMIN) return true;
   const adminOnly =
     (ADMIN_ONLY_CONTROLLERS.has(route.controller) &&

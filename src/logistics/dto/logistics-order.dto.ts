@@ -271,15 +271,17 @@ export class QcRejectDto {
 }
 
 /**
- * Dispatch. The AWB is required and must not be blank: the client's rule is that a tracking
- * number exists before an order ships, so the transition is refused without one.
+ * Dispatch. The AWB is no longer required: the client's answer of 2026-11-20 (2.3) is that it is
+ * generated only after dispatch, and replaces Q9's "mandatory before dispatch". It is entered
+ * afterwards (`AddAwbDto`). One sent here anyway is still taken, and must be unique; a blank one
+ * is no AWB.
  */
 export class DispatchOrderDto {
-  @Transform(trim)
+  @Transform(blankToNull)
+  @IsOptional()
   @IsString()
-  @IsNotEmpty({ message: 'awbNumber is required before dispatch' })
   @MaxLength(64)
-  awbNumber!: string;
+  awbNumber?: string | null;
 
   @IsOptional()
   @IsString()
@@ -301,6 +303,25 @@ export class OrderReasonDto {
   reason!: string;
 }
 
+/**
+ * A failed delivery attempt on a dispatched order (client, 2026-11-20): why it failed, required,
+ * and an optional note. Free text, like the cancellation and RTO reasons, until the client gives
+ * a list (follow-up D6).
+ */
+export class RecordDeliveryAttemptDto {
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty({ message: 'A reason is required' })
+  @MaxLength(500)
+  reason!: string;
+
+  @Transform(blankToNull)
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  remarks?: string | null;
+}
+
 /** A corrected tracking number, after dispatch (Q9). Unique, like any AWB. */
 export class CorrectAwbDto {
   @Transform(trim)
@@ -308,6 +329,18 @@ export class CorrectAwbDto {
   @IsNotEmpty({ message: 'awbNumber is required' })
   @MaxLength(64)
   awbNumber!: string;
+}
+
+/**
+ * The tracking number entered after dispatch (client, 2026-11-20). Required and unique, like any
+ * AWB. The courier may be given with it, as it was at dispatch; left out, the order keeps its own.
+ */
+export class AddAwbDto extends CorrectAwbDto {
+  @Transform(blankToNull)
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  courier?: string | null;
 }
 
 /**
@@ -528,6 +561,19 @@ export interface LogisticsOrderResponse {
    * the UI renders it instead of working out permissions itself; the routes stay the authority.
    */
   allowedActions: OrderAction[];
+  /** Its failed delivery attempts, first first — read from their audit events. */
+  deliveryAttempts: DeliveryAttemptResponse[];
+}
+
+/** One failed delivery attempt, as `DELIVERY_ATTEMPT_FAILED` recorded it. */
+export interface DeliveryAttemptResponse {
+  /** 1 for the first attempt; numbered under the order's row lock, so never repeated. */
+  attempt: number;
+  at: string;
+  /** Who recorded it; null once that user is gone from the record. */
+  by: string | null;
+  reason: string;
+  remarks: string | null;
 }
 
 export interface LogisticsOrderListResponse {
@@ -640,17 +686,20 @@ export function toLogisticsOrderResponse(
   role: UserRole,
   day: BusinessDay,
   leadClosed = false,
+  deliveryAttempts: DeliveryAttemptResponse[] = [],
 ): LogisticsOrderResponse {
   const deliveryDate = row.deliveryDate ? fromDbDate(row.deliveryDate) : null;
   return {
     ...row,
     deliveryDate,
+    deliveryAttempts,
     deliveryBucket: deliveryBucketOf(deliveryDate, row.status, day),
     allowedActions: allowedActions(
       row.status,
       role,
       leadClosed,
       deliveryDate !== null,
+      row.awbNumber !== null,
     ),
     statusChangedAt: row.statusChangedAt.toISOString(),
     convertedAt: row.convertedAt.toISOString(),

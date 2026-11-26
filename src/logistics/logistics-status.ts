@@ -93,6 +93,13 @@ export const TERMINAL_STATUSES: readonly LogisticsStatus[] = [
  *
  * - EDIT (Q5): the Logistics Manager corrects a QC-verified order's own data. The order stays
  *   QC_VERIFIED — it does not go back to QC — and the lead is not touched.
+ * - ADD_AWB (client, 2026-11-20, answer 2.3: the AWB is generated only after dispatch): the roles
+ *   that dispatch enter the tracking number of a dispatched order that has none yet. Once it has
+ *   one, a change is the correction below. Provisional who and when, pending follow-up A1.
+ * - RECORD_ATTEMPT (client, 2026-11-20, answer 2.4: a shipment is cancelled after three attempts
+ *   after dispatch): a delivery that did not succeed, recorded on a dispatched order. It never
+ *   moves the status — reaching three is shown, and the cancellation stays a person's action,
+ *   until the client says whether the third attempt should cancel by itself (follow-up D2).
  * - CORRECT_AWB (Q9): after dispatch the Logistics Manager may correct the tracking number.
  *   "After dispatch" is read literally: every status an order can only have reached through
  *   DISPATCHED. That reading is provisional, pending open client question Q16 (only while
@@ -105,12 +112,25 @@ export const TERMINAL_STATUSES: readonly LogisticsStatus[] = [
  *   reason. Delivered, Cancelled and RTO orders are history, and how they are dated is undecided.
  */
 export type OrderEdit =
-  'EDIT' | 'CORRECT_AWB' | 'SET_DELIVERY_DATE' | 'CORRECT_DELIVERY_DATE';
+  | 'EDIT'
+  | 'ADD_AWB'
+  | 'CORRECT_AWB'
+  | 'RECORD_ATTEMPT'
+  | 'SET_DELIVERY_DATE'
+  | 'CORRECT_DELIVERY_DATE';
+
+/**
+ * How many failed delivery attempts the client's rule allows before the shipment is cancelled
+ * (2026-11-20, answer 2.4). Reaching it is flagged on the order; it closes nothing by itself.
+ */
+export const DELIVERY_ATTEMPT_LIMIT = 3;
 
 export const ORDER_EDIT_STATUSES: Readonly<
   Record<OrderEdit, readonly LogisticsStatus[]>
 > = {
   EDIT: [LogisticsStatus.QC_VERIFIED],
+  ADD_AWB: [LogisticsStatus.DISPATCHED],
+  RECORD_ATTEMPT: [LogisticsStatus.DISPATCHED],
   CORRECT_AWB: [
     LogisticsStatus.DISPATCHED,
     LogisticsStatus.DELIVERED,

@@ -5,6 +5,8 @@ import authConfig from './config/auth.config';
 import mailConfig from './config/mail.config';
 import storageConfig from './config/storage.config';
 import tawseelConfig from './config/tawseel.config';
+import doubletickConfig from './config/doubletick.config';
+import { WhatsappModule } from './whatsapp/whatsapp.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AccountsModule } from './accounts/accounts.module';
@@ -51,7 +53,14 @@ const nodeEnv = process.env.NODE_ENV ?? 'development';
     ConfigModule.forRoot({
       isGlobal: true,
       cache: true,
-      load: [appConfig, authConfig, mailConfig, storageConfig, tawseelConfig],
+      load: [
+        appConfig,
+        authConfig,
+        mailConfig,
+        storageConfig,
+        tawseelConfig,
+        doubletickConfig,
+      ],
       // Environment is selected via NODE_ENV, without code changes.
       // Files are optional; on hosted platforms (Render/Vercel) values come
       // from real environment variables. Load order: most specific wins.
@@ -87,6 +96,7 @@ const nodeEnv = process.env.NODE_ENV ?? 'development';
     LeadsRowActionsModule,
     LeadsTagsModule,
     LogisticsModule,
+    WhatsappModule,
     LeadsModule,
     // Top-level /api/lead-custom-fields — not under /leads/, so route order is moot.
     LeadCustomFieldsModule,

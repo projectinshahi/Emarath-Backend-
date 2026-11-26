@@ -8,8 +8,11 @@ import {
   ConvertibleLeadState,
   DELIVERY_DATE_NOT_CONVERTING_MESSAGE,
   DELIVERY_DATE_REQUIRED_MESSAGE,
+  REQUIRED_ORDER_DETAILS,
   becameConverted,
   convertLeadsToOrders,
+  listLabels,
+  missingOrderDetails,
   requestedDeliveryDate,
 } from './logistics-conversion';
 
@@ -459,5 +462,110 @@ describe('the QC role and unique AWB migration', () => {
       const next = readFileSync(join(dir, entry, 'migration.sql'), 'utf8');
       expect(next).not.toMatch(/DROP INDEX[^\n]*logistics_orders_awb_number/);
     }
+  });
+});
+
+/*
+  Client, 2026-11-20 (answer 3.1): product details and the final order amount are entered once CX
+  confirms the order. A lead therefore becomes an order only with Product, QTY and Actual Amount;
+  every conversion path reaches this one function, so the rule holds on all of them.
+*/
+describe('convertLeadsToOrders — the order details a conversion needs', () => {
+  it('names the required details in the lead form’s words', () => {
+    expect(REQUIRED_ORDER_DETAILS.map(([, label]) => label)).toEqual([
+      'Product',
+      'QTY',
+      'Actual Amount',
+    ]);
+  });
+
+  it.each([
+    [{ product: null }, 'Fill in Product before converting this lead to WON.'],
+    [{ productQty: null }, 'Fill in QTY before converting this lead to WON.'],
+    [
+      { actualAmount: null },
+      'Fill in Actual Amount before converting this lead to WON.',
+    ],
+    [
+      { product: '   ', productQty: null, actualAmount: null },
+      'Fill in Product, QTY and Actual Amount before converting this lead to WON.',
+    ],
+  ] as const)(
+    'refuses to create an order from a lead with %j, a 400 that rolls the write back',
+    async (missing, message) => {
+      const error: unknown = await convertLeadsToOrders(
+        makeTx().tx,
+        [{ id: LEAD_A, state: state(missing) }],
+        context,
+      ).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as Error).message).toBe(message);
+    },
+  );
+
+  it('names every incomplete lead of a bulk conversion and what each lacks', async () => {
+    await expect(
+      convertLeadsToOrders(
+        makeTx().tx,
+        [
+          { id: LEAD_A, state: state({ name: 'Acme', product: null }) },
+          {
+            id: LEAD_B,
+            state: state({ name: 'Beta', productQty: null, actualAmount: '' }),
+          },
+        ],
+        context,
+      ),
+    ).rejects.toThrow(
+      'Fill in the order details before converting these leads to WON: Acme (Product); Beta (QTY, Actual Amount).',
+    );
+  });
+
+  it('converts a lead with every required detail, whatever the optional ones hold', async () => {
+    const { tx } = makeTx();
+
+    const result = await convertLeadsToOrders(
+      tx,
+      [
+        {
+          id: LEAD_A,
+          state: state({
+            paymentMethod: null,
+            street: null,
+            product2: null,
+            product2Qty: null,
+          }),
+        },
+      ],
+      context,
+    );
+
+    expect(result.orderIdByLead.get(LEAD_A)).toBe('order-1');
+  });
+
+  it('does not check a lead that already has its order — the resubmit checks its own', async () => {
+    const { tx } = makeTx([LEAD_A]);
+
+    const result = await convertLeadsToOrders(
+      tx,
+      [{ id: LEAD_A, state: state({ product: null }) }],
+      undated,
+    );
+
+    expect(result.orderIdByLead.get(LEAD_A)).toBe(`kept-${LEAD_A}`);
+    expect(result.events).toEqual([]);
+  });
+
+  it('lists the missing details of one lead, blank counting as missing', () => {
+    expect(
+      missingOrderDetails({ product: 'X', productQty: '1', actualAmount: '0' }),
+    ).toEqual([]);
+    expect(
+      missingOrderDetails({ product: ' ', productQty: '', actualAmount: null }),
+    ).toEqual(['Product', 'QTY', 'Actual Amount']);
+    expect(listLabels(['A'])).toBe('A');
+    expect(listLabels(['A', 'B'])).toBe('A and B');
+    expect(listLabels(['A', 'B', 'C'])).toBe('A, B and C');
   });
 });

@@ -144,16 +144,6 @@ const ADMIN_ONLY_ROUTES = new Set([
   'DELETE /api/leads/:id',
   'POST /api/leads/bulk/delete',
   'DELETE /api/activities/:id',
-  // DoubleTick channel check (DoubleTick S1): the configured sender as DoubleTick reports it.
-  'GET /api/whatsapp/channel',
-]);
-/*
-  Sending WhatsApp through DoubleTick, and the templates it offers (DoubleTick S2): the Sales
-  Agent/Telecaller alone (client answer 3.4) — not even the administrator, who keeps wa.me.
-*/
-const WHATSAPP_SEND_LABELS = new Set([
-  'GET /api/whatsapp/templates',
-  'POST /api/leads/:id/whatsapp',
 ]);
 const MANAGER_AND_ADMIN_ROUTES = new Set([
   'POST /api/leads/bulk/reassign',
@@ -300,8 +290,6 @@ function logisticsAdmits(label: string, role: UserRole): boolean {
 
 function admittedBefore(route: Route, role: UserRole): boolean {
   if (isLogisticsRoute(route.label)) return logisticsAdmits(route.label, role);
-  if (WHATSAPP_SEND_LABELS.has(route.label))
-    return role === UserRole.SALES_AGENT;
   if (role === UserRole.SUPERADMIN) return true;
   const adminOnly =
     (ADMIN_ONLY_CONTROLLERS.has(route.controller) &&

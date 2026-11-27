@@ -98,7 +98,6 @@ export type AuditAction =
   | 'MOVED'
   | 'COMPLETED'
   | 'EMAIL_SENT'
-  | 'WHATSAPP_SENT'
   | 'EXPORTED'
   // Sign-ins and sign-outs (ADR-0100). Each is a USER event on the account concerned, with the
   // caller's IP address and user agent in `metadata`.

@@ -68,7 +68,6 @@ GET /api/leads/:id/calls	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/leads/:id/duplicates	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/leads/:id/edit	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/leads/:id/timeline	YY	YY	YY	YY	YY	--	--	--	--	-Y
-GET /api/leads/:id/whatsapp-messages	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/leads/assignable-agents	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/leads/board	YY	YY	YY	YY	YY	--	--	--	--	--
 GET /api/leads/duplicate-check	YY	YY	YY	YY	YY	--	--	--	--	-Y
@@ -174,8 +173,6 @@ GET /api/view-preferences/:viewKey	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/view-preferences/kanban-pins	YY	YY	YY	YY	YY	--	--	--	--	--
 GET /api/view-preferences/lead-aging-thresholds	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/view-preferences/lead-first-response-settings	YY	YY	YY	YY	YY	--	--	--	--	-Y
-GET /api/whatsapp/channel	YY	--	--	--	--	--	--	--	--	--
-GET /api/whatsapp/templates	--	--	YY	--	--	--	--	--	--	--
 PATCH /api/activities/:id	YY	YY	YY	YY	YY	--	--	--	--	--
 PATCH /api/activities/:id/complete	YY	YY	YY	YY	YY	--	--	--	--	--
 PATCH /api/assignment-rules/:id	YY	--	--	--	--	--	--	--	--	--
@@ -232,7 +229,6 @@ POST /api/leads/:id/reassign	YY	YY	--	--	--	--	--	--	--	--
 POST /api/leads/:id/status	YY	YY	YY	YY	YY	--	--	--	--	--
 POST /api/leads/:id/tags	YY	YY	YY	YY	YY	--	--	--	--	--
 POST /api/leads/:id/unarchive	YY	YY	YY	YY	YY	--	--	--	--	--
-POST /api/leads/:id/whatsapp	--	--	YY	--	--	--	--	--	--	--
 POST /api/leads/bulk/delete	YY	--	--	--	--	--	--	--	--	--
 POST /api/leads/bulk/reassign	YY	YY	--	--	--	--	--	--	--	--
 POST /api/leads/import	YY	YY	YY	YY	YY	--	--	--	--	--

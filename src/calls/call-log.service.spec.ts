@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import {
   CallDirection,
   CallOutcome,
@@ -57,12 +58,15 @@ function makeService(
   const callFindMany = jest.fn().mockResolvedValue(rows);
   const callCount = jest.fn().mockResolvedValue(total);
   const activityGroupBy = jest.fn().mockResolvedValue(followUps);
+  // The Lead Detail Call Log's scope check: the lead is in scope unless a test says otherwise.
+  const leadFindFirst = jest.fn().mockResolvedValue({ id: LEAD_ID });
   // $transaction receives the ops array; resolve it to [rows, total].
   const $transaction = jest.fn(() => Promise.resolve([rows, total]));
 
   const prisma = {
     call: { findMany: callFindMany, count: callCount },
     activity: { groupBy: activityGroupBy },
+    lead: { findFirst: leadFindFirst },
     $transaction,
   } as unknown as PrismaService;
   const currentUser = {
@@ -70,7 +74,7 @@ function makeService(
   } as unknown as CurrentUserService;
 
   const service = new CallLogService(prisma, currentUser);
-  return { service, callFindMany, activityGroupBy };
+  return { service, callFindMany, activityGroupBy, leadFindFirst };
 }
 
 function query(overrides: Partial<CallLogQueryDto> = {}): CallLogQueryDto {
@@ -112,6 +116,23 @@ describe('CallLogService.getLog', () => {
       flagged: false,
     });
   });
+
+  it.each(Object.values(UserRole))(
+    'returns a recording link to Admin and Sales Manager only (Q11) — %s',
+    async (role) => {
+      const url = 'https://recordings.invalid/call.mp3';
+      const { service } = makeService(
+        [callRow({ audioUrl: url })],
+        1,
+        [],
+        role,
+      );
+      const [row] = (await service.getLog(query())).rows;
+      const allowed =
+        role === UserRole.SUPERADMIN || role === UserRole.SALES_MANAGER;
+      expect(row.audioUrl).toBe(allowed ? url : null);
+    },
+  );
 
   it('orders chronologically (most recent first) and paginates (AC1, §8)', async () => {
     const { service, callFindMany } = makeService();
@@ -224,5 +245,124 @@ describe('CallLogService.getLog', () => {
     const { service } = makeService([callRow()], 1, []);
     const result = await service.getLog(query());
     expect(result.rows[0].nextFollowUp).toBeNull();
+  });
+});
+
+describe('CallLogService.forLead (Lead Detail Call Log)', () => {
+  const AGENT = { name: 'Agent One' };
+  function leadCall(overrides: Record<string, unknown> = {}) {
+    return {
+      id: CALL_ID,
+      startedAt: new Date('2026-07-27T09:00:00.000Z'),
+      direction: CallDirection.INBOUND,
+      outcome: CallOutcome.ANSWERED,
+      phone: '971500000000',
+      duration: 95,
+      callNotes: 'asked for a callback',
+      agent: AGENT,
+      ...overrides,
+    };
+  }
+
+  it('answers 404 for a lead outside the caller’s scope, reading no call', async () => {
+    const { service, leadFindFirst, callFindMany } = makeService(
+      [],
+      0,
+      [],
+      UserRole.SALES_AGENT,
+    );
+    leadFindFirst.mockResolvedValue(null);
+    await expect(service.forLead(LEAD_ID)).rejects.toThrow(NotFoundException);
+    expect(callFindMany).not.toHaveBeenCalled();
+  });
+
+  it('checks the lead against the caller’s lead scope (an agent: assigned leads only)', async () => {
+    const { service, leadFindFirst } = makeService(
+      [],
+      0,
+      [],
+      UserRole.SALES_AGENT,
+    );
+    await service.forLead(LEAD_ID);
+    const [args] = leadFindFirst.mock.calls[0] as [
+      { where: { AND: Record<string, unknown>[] } },
+    ];
+    expect(args.where.AND).toContainEqual({ id: LEAD_ID });
+    expect(args.where.AND[0]).toMatchObject({
+      assignments: { some: { userId: USER_ID } },
+    });
+  });
+
+  it('reads that lead’s calls through the call scope, newest first, at most 100', async () => {
+    const { service, callFindMany } = makeService(
+      [],
+      0,
+      [],
+      UserRole.SALES_AGENT,
+    );
+    await service.forLead(LEAD_ID);
+    const [args] = callFindMany.mock.calls[0] as [
+      {
+        where: {
+          leadId: string;
+          deletedAt: null;
+          lead: Record<string, unknown>;
+        };
+        orderBy: unknown;
+        take: number;
+      },
+    ];
+    expect(args.where).toMatchObject({
+      leadId: LEAD_ID,
+      deletedAt: null,
+      lead: { assignments: { some: { userId: USER_ID } } },
+    });
+    expect(args.orderBy).toEqual([{ startedAt: 'desc' }, { id: 'desc' }]);
+    expect(args.take).toBe(100);
+  });
+
+  it('maps each call to the P-4 columns, with its 3CX call type', async () => {
+    const { service } = makeService([
+      leadCall(),
+      leadCall({ id: 'c2', outcome: CallOutcome.NO_ANSWER }),
+      leadCall({ id: 'c3', direction: CallDirection.OUTBOUND }),
+      leadCall({
+        id: 'c4',
+        direction: CallDirection.OUTBOUND,
+        outcome: CallOutcome.BUSY,
+      }),
+    ]);
+    const rows = await service.forLead(LEAD_ID);
+    expect(rows.map((row) => row.callType)).toEqual([
+      'INBOUND',
+      'MISSED',
+      'OUTBOUND',
+      'NOT_ANSWERED',
+    ]);
+    expect(rows[0]).toEqual({
+      id: CALL_ID,
+      startedAt: new Date('2026-07-27T09:00:00.000Z'),
+      direction: CallDirection.INBOUND,
+      phone: '971500000000',
+      callType: 'INBOUND',
+      duration: 95,
+      agentName: 'Agent One',
+      callNotes: 'asked for a callback',
+    });
+  });
+
+  it('never returns a recording link, even to Admin', async () => {
+    const { service, callFindMany } = makeService(
+      [leadCall({ audioUrl: 'https://recordings.invalid/x.mp3' })],
+      1,
+      [],
+      UserRole.SUPERADMIN,
+    );
+    const [row] = await service.forLead(LEAD_ID);
+    expect(row).not.toHaveProperty('audioUrl');
+    const [args] = callFindMany.mock.calls[0] as [
+      { select: Record<string, unknown> },
+    ];
+    expect(args.select).not.toHaveProperty('audioUrl');
   });
 });

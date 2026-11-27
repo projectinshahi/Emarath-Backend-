@@ -64,6 +64,7 @@ GET /api/lead-sources	YY	--	--	--	--	--	--	--	--	--
 GET /api/leads	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/leads/:id	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/leads/:id/activities	YY	YY	YY	YY	YY	--	--	--	--	-Y
+GET /api/leads/:id/calls	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/leads/:id/duplicates	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/leads/:id/edit	YY	YY	YY	YY	YY	--	--	--	--	-Y
 GET /api/leads/:id/timeline	YY	YY	YY	YY	YY	--	--	--	--	-Y

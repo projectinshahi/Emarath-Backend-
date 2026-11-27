@@ -25,7 +25,12 @@ function count(agentId: string, n: number, durationSeconds = 0) {
   return { agentId, _count: { _all: n }, _sum: { duration: durationSeconds } };
 }
 
-function makeService(role: UserRole = UserRole.SUPERADMIN) {
+type NumberRow = { agentId: string; phone: string };
+
+function makeService(
+  role: UserRole = UserRole.SUPERADMIN,
+  numbersOverride?: NumberRow[],
+) {
   // totals: A and B tie at 16; C has 5. answered: B 12 > A 9 > C 0.
   // A's 3343s over 9 answered is the reference's own rounding trap: 55.72 min
   // displayed, but the average must divide the UNROUNDED minutes.
@@ -36,23 +41,24 @@ function makeService(role: UserRole = UserRole.SUPERADMIN) {
   ];
   const answered = [count(AGENT_A, 9), count(AGENT_B, 12)];
   const missed = [count(AGENT_B, 2)];
-  const contacts = [
+  // One row per (agent, stored number), as `groupBy(['agentId', 'phone'])` returns.
+  const numbers: NumberRow[] = numbersOverride ?? [
     ...Array.from({ length: 10 }, (_, i) => ({
       agentId: AGENT_A,
-      leadId: `a${i}`,
+      phone: `97150000${1000 + i}`,
     })),
     ...Array.from({ length: 8 }, (_, i) => ({
       agentId: AGENT_B,
-      leadId: `b${i}`,
+      phone: `97155000${1000 + i}`,
     })),
     ...Array.from({ length: 5 }, (_, i) => ({
       agentId: AGENT_C,
-      leadId: `c${i}`,
+      phone: `97156000${1000 + i}`,
     })),
   ];
 
   const groupBy = jest.fn((args: { by: string[]; where: Where }) => {
-    if (args.by.length === 2) return Promise.resolve(contacts);
+    if (args.by.length === 2) return Promise.resolve(numbers);
     if (args.where.direction === CallDirection.INBOUND)
       return Promise.resolve(missed);
     if (args.where.outcome === CallOutcome.ANSWERED)
@@ -94,6 +100,24 @@ describe('CallLeaderboardService.getLeaderboard', () => {
       callConnectPct: 56.25,
     });
     expect(rows.find((r) => r.agentId === AGENT_B)!.callConnectPct).toBe(75);
+  });
+
+  it('counts Unique Calls per agent as distinct phone numbers, however written (Q09.1)', async () => {
+    const { service, groupBy } = makeService(UserRole.SUPERADMIN, [
+      { agentId: AGENT_A, phone: '+971 50-123 4567' },
+      { agentId: AGENT_A, phone: '00971501234567' },
+      { agentId: AGENT_A, phone: '971559876543' },
+      // The same number reached by another agent counts for that agent too.
+      { agentId: AGENT_B, phone: '971501234567' },
+    ]);
+    const rows = await service.getLeaderboard(query());
+    expect(rows.find((r) => r.agentId === AGENT_A)!.uniqueCalls).toBe(2);
+    expect(rows.find((r) => r.agentId === AGENT_B)!.uniqueCalls).toBe(1);
+    expect(rows.find((r) => r.agentId === AGENT_C)!.uniqueCalls).toBe(0);
+    const pairCall = (groupBy.mock.calls as unknown[][])
+      .map((c) => c[0] as { by: string[] })
+      .find((a) => a.by.length === 2)!;
+    expect(pairCall.by).toEqual(['agentId', 'phone']);
   });
 
   it('counts Missed as inbound-and-not-answered, not total-unanswered', async () => {

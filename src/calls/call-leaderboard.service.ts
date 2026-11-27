@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { callScopeWhere } from './call-scope';
 import { callConnectPct } from './call-connect';
 import { resolvePeriod } from './call-period';
+import { phoneKey } from './phone-key';
 import { CallSummaryQueryDto } from './dto/call-summary-query.dto';
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
@@ -85,8 +86,10 @@ export class CallLeaderboardService {
         },
         _count: { _all: true },
       }),
-      // One row per (agent, contact) → distinct contacts per agent.
-      this.prisma.call.groupBy({ by: ['agentId', 'leadId'], where }),
+      // One row per (agent, stored number) → distinct numbers per agent, folded
+      // by `phoneKey` — the summary's Unique Calls rule (Q09.1), which the
+      // Dashboard's Call Activity Board reads through this service too.
+      this.prisma.call.groupBy({ by: ['agentId', 'phone'], where }),
     ]);
 
     const answeredByAgent = new Map(
@@ -95,12 +98,11 @@ export class CallLeaderboardService {
     const missedByAgent = new Map(
       missed.map((row) => [row.agentId, row._count._all]),
     );
-    const uniqueByAgent = new Map<string, number>();
+    const numbersByAgent = new Map<string, Set<string>>();
     for (const group of contactGroups) {
-      uniqueByAgent.set(
-        group.agentId,
-        (uniqueByAgent.get(group.agentId) ?? 0) + 1,
-      );
+      const numbers = numbersByAgent.get(group.agentId) ?? new Set<string>();
+      numbers.add(phoneKey(group.phone));
+      numbersByAgent.set(group.agentId, numbers);
     }
 
     const users = await this.prisma.user.findMany({
@@ -119,7 +121,7 @@ export class CallLeaderboardService {
             agentId: row.agentId,
             agentName: nameByAgent.get(row.agentId) ?? 'Unknown',
             totalCalls,
-            uniqueCalls: uniqueByAgent.get(row.agentId) ?? 0,
+            uniqueCalls: numbersByAgent.get(row.agentId)?.size ?? 0,
             answeredCalls,
             missedCalls: missedByAgent.get(row.agentId) ?? 0,
             // The one shared Connect % computation (CALL-07.1); zero-safe.

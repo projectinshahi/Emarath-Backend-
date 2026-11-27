@@ -11,6 +11,7 @@ import { escapeLike } from '../leads/lead-search';
 import { leadScopeWhere } from '../leads/lead-scope';
 import { callScopeWhere } from './call-scope';
 import { resolvePeriod } from './call-period';
+import { CallTypeKey, callTypeOf } from './call-type';
 import { CallLogQueryDto } from './dto/call-log-query.dto';
 
 /**
@@ -48,12 +49,39 @@ export type CallLogRow = {
   tags: { id: string; name: string }[];
 };
 
+/** One call on the Lead Detail page's Call Log (owner decision P-4, 2026-11-26). */
+export type LeadCallRow = {
+  id: string;
+  startedAt: Date;
+  direction: CallDirection;
+  phone: string;
+  /** 3CX's call type (Q09.3): the call's direction and whether it was answered. */
+  callType: CallTypeKey;
+  /** Seconds. */
+  duration: number;
+  agentName: string;
+  callNotes: string | null;
+};
+
+/** The most calls one lead's Call Log holds, newest first; the section pages them itself. */
+const LEAD_CALLS_LIMIT = 100;
+
 export type CallLogResponse = {
   rows: CallLogRow[];
   total: number;
   page: number;
   size: number;
 };
+
+/**
+ * Who may receive a call's recording (client answer Q11, 2026-11-26): Admin and Sales Managers,
+ * nobody else — MIS included. Decided here, on the server: every other role gets `null`, so no
+ * API read hands them the link.
+ */
+const RECORDING_ROLES: readonly UserRole[] = [
+  UserRole.SUPERADMIN,
+  UserRole.SALES_MANAGER,
+];
 
 const CALL_LOG_SELECT = {
   id: true,
@@ -148,8 +176,7 @@ export class CallLogService {
       nextFollowUp: nextFollowUpByLead.get(call.leadId) ?? null,
       leadNotes: call.leadNotes,
       callNotes: call.callNotes,
-      // The PBX recording is withheld from MIS (R1-D7): call metadata only.
-      audioUrl: user.role === UserRole.MIS ? null : call.audioUrl,
+      audioUrl: RECORDING_ROLES.includes(user.role) ? call.audioUrl : null,
       flagged: call.flagged,
       leadSource: call.lead.source,
       leadPipeline: call.lead.pipeline,
@@ -158,6 +185,50 @@ export class CallLogService {
     }));
 
     return { rows, total, page: query.page, size: query.size };
+  }
+
+  /**
+   * The Lead Detail page's Call Log: one lead's calls, newest first. A lead outside the
+   * caller's scope is a 404, and the calls pass the same `callScopeWhere` every call read
+   * uses. No recording link: the section has no Media column, so none leaves the server here.
+   */
+  async forLead(leadId: string): Promise<LeadCallRow[]> {
+    const user = await this.currentUser.resolve();
+    const lead = await this.prisma.lead.findFirst({
+      where: { AND: [leadScopeWhere(user), { id: leadId }] },
+      select: { id: true },
+    });
+    if (!lead) {
+      throw new NotFoundException(
+        'That lead does not exist or is not in your scope.',
+      );
+    }
+
+    const calls = await this.prisma.call.findMany({
+      where: { ...callScopeWhere(user), leadId },
+      select: {
+        id: true,
+        startedAt: true,
+        direction: true,
+        outcome: true,
+        phone: true,
+        duration: true,
+        callNotes: true,
+        agent: { select: { name: true } },
+      },
+      orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+      take: LEAD_CALLS_LIMIT,
+    });
+    return calls.map((call) => ({
+      id: call.id,
+      startedAt: call.startedAt,
+      direction: call.direction,
+      phone: call.phone,
+      callType: callTypeOf(call.direction, call.outcome),
+      duration: call.duration,
+      agentName: call.agent.name,
+      callNotes: call.callNotes,
+    }));
   }
 
   /**

@@ -1,4 +1,4 @@
-import { CallOutcome, UserRole } from '../generated/prisma/client';
+import { UserRole } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CurrentUserService } from '../auth/current-user';
 import { SettingsService, toSalesCrmGeneral } from './settings.service';
@@ -1529,19 +1529,23 @@ describe('SettingsService — Call Tracking → General Settings', () => {
 });
 
 describe('SettingsService — Call Tracking → Call Status', () => {
-  it('lists the reference’s six statuses, in its order, when nothing is stored', async () => {
+  it('lists the four 3CX call types, in the approved order, when nothing is stored', async () => {
     const { service, findUnique } = makeService();
     findUnique.mockResolvedValue(null);
 
     const statuses = await service.getCallStatuses();
 
+    expect(statuses.map((s) => s.providerStatus)).toEqual([
+      'INBOUND',
+      'MISSED',
+      'OUTBOUND',
+      'NOT_ANSWERED',
+    ]);
     expect(statuses.map((s) => s.defaultName)).toEqual([
-      'ANSWERED',
-      'BUSY',
-      'NO ANSWER',
-      'CONGESTION',
-      'CHAN UN AVAIL',
-      'CANCEL',
+      'INBOUND',
+      'MISSED',
+      'OUTBOUND',
+      'NOT ANSWERED',
     ]);
   });
 
@@ -1557,31 +1561,33 @@ describe('SettingsService — Call Tracking → Call Status', () => {
     const { service, findUnique, upsert } = makeService();
     findUnique.mockResolvedValue(null);
 
-    const statuses = await service.saveCallStatus('ANSWERED', {
-      customName: 'Connected',
+    const statuses = await service.saveCallStatus('MISSED', {
+      customName: 'Missed call',
     });
 
-    const answered = statuses.find((s) => s.providerStatus === 'ANSWERED');
-    expect(answered).toEqual({
-      providerStatus: 'ANSWERED',
-      defaultName: 'ANSWERED',
-      customName: 'Connected',
+    const missed = statuses.find((s) => s.providerStatus === 'MISSED');
+    expect(missed).toEqual({
+      providerStatus: 'MISSED',
+      defaultName: 'MISSED',
+      customName: 'Missed call',
     });
     // Every other row is untouched.
-    expect(statuses.filter((s) => s.providerStatus !== 'ANSWERED')).toEqual(
-      CALL_STATUS_DEFAULTS.filter((s) => s.providerStatus !== 'ANSWERED'),
+    expect(statuses.filter((s) => s.providerStatus !== 'MISSED')).toEqual(
+      CALL_STATUS_DEFAULTS.filter((s) => s.providerStatus !== 'MISSED'),
     );
 
     const [call] = upsert.mock.calls[0] as [{ where: { key: string } }];
     expect(call.where.key).toBe(CALL_TRACKING_STATUSES_KEY);
   });
 
-  it('refuses a provider status that is not one of the six', async () => {
+  it('refuses a status that is not one of the four, a retired Workpex status included', async () => {
     const { service, upsert } = makeService();
 
-    await expect(
-      service.saveCallStatus('VOICEMAIL', { customName: 'x' }),
-    ).rejects.toThrow(NotFoundException);
+    for (const retired of ['VOICEMAIL', 'BUSY', 'ANSWERED', 'CANCEL']) {
+      await expect(
+        service.saveCallStatus(retired, { customName: 'x' }),
+      ).rejects.toThrow(NotFoundException);
+    }
     expect(upsert).not.toHaveBeenCalled();
   });
 
@@ -1590,22 +1596,22 @@ describe('SettingsService — Call Tracking → Call Status', () => {
     findUnique.mockResolvedValue({
       value: [
         {
-          providerStatus: 'BUSY',
-          defaultName: 'BUSY',
-          customName: 'Engaged',
+          providerStatus: 'NOT_ANSWERED',
+          defaultName: 'NOT ANSWERED',
+          customName: 'No reply',
         },
       ],
     });
 
     const statuses = await service.getCallStatuses();
-    expect(statuses.find((s) => s.providerStatus === 'BUSY')?.customName).toBe(
-      'Engaged',
-    );
-    // The five the row does not mention still come back, on their defaults.
-    expect(statuses).toHaveLength(6);
     expect(
-      statuses.find((s) => s.providerStatus === 'CANCEL')?.customName,
-    ).toBe('CANCEL');
+      statuses.find((s) => s.providerStatus === 'NOT_ANSWERED')?.customName,
+    ).toBe('No reply');
+    // The three the row does not mention still come back, on their defaults.
+    expect(statuses).toHaveLength(4);
+    expect(
+      statuses.find((s) => s.providerStatus === 'INBOUND')?.customName,
+    ).toBe('INBOUND');
   });
 
   it('drops unusable stored entries without losing the table', async () => {
@@ -1614,25 +1620,68 @@ describe('SettingsService — Call Tracking → Call Status', () => {
       value: [
         'not an object',
         { providerStatus: 'VOICEMAIL', customName: 'Invented' },
-        { providerStatus: 'BUSY', customName: '   ' },
-        { providerStatus: 'CANCEL', customName: 'x'.repeat(61) },
-        { providerStatus: 'ANSWERED', customName: 'Connected' },
+        { providerStatus: 'MISSED', customName: '   ' },
+        { providerStatus: 'OUTBOUND', customName: 'x'.repeat(61) },
+        { providerStatus: 'INBOUND', customName: 'Received' },
       ],
     });
 
     const statuses = await service.getCallStatuses();
-    expect(statuses).toHaveLength(6);
+    expect(statuses).toHaveLength(4);
     expect(statuses.map((s) => s.providerStatus)).not.toContain('VOICEMAIL');
-    expect(statuses.find((s) => s.providerStatus === 'BUSY')?.customName).toBe(
-      'BUSY',
-    );
     expect(
-      statuses.find((s) => s.providerStatus === 'CANCEL')?.customName,
-    ).toBe('CANCEL');
+      statuses.find((s) => s.providerStatus === 'MISSED')?.customName,
+    ).toBe('MISSED');
+    expect(
+      statuses.find((s) => s.providerStatus === 'OUTBOUND')?.customName,
+    ).toBe('OUTBOUND');
     // The one valid entry survives.
     expect(
-      statuses.find((s) => s.providerStatus === 'ANSWERED')?.customName,
-    ).toBe('Connected');
+      statuses.find((s) => s.providerStatus === 'INBOUND')?.customName,
+    ).toBe('Received');
+  });
+
+  it('reads a row saved under the six retired statuses as the four defaults', async () => {
+    const { service, findUnique } = makeService();
+    findUnique.mockResolvedValue({
+      value: [
+        { providerStatus: 'ANSWERED', customName: 'Connected' },
+        { providerStatus: 'BUSY', customName: 'Engaged' },
+        { providerStatus: 'NO_ANSWER', customName: 'Unreachable' },
+      ],
+    });
+
+    // A retired name is never carried onto a call type: their meanings differ.
+    await expect(service.getCallStatuses()).resolves.toEqual(
+      CALL_STATUS_DEFAULTS,
+    );
+  });
+
+  it('writes the retired statuses’ custom names back untouched when a call type is renamed', async () => {
+    const { service, findUnique, upsert } = makeService();
+    const retired = [
+      { providerStatus: 'ANSWERED', customName: 'Connected' },
+      { providerStatus: 'BUSY', defaultName: 'BUSY', customName: 'Engaged' },
+    ];
+    findUnique.mockResolvedValue({
+      value: [...retired, { providerStatus: 'MISSED', customName: 'Old' }],
+    });
+
+    const statuses = await service.saveCallStatus('MISSED', {
+      customName: 'Missed call',
+    });
+
+    // The answer lists only the four; the stored row keeps the retired entries for a rollback.
+    expect(statuses).toHaveLength(4);
+    const [call] = upsert.mock.calls[0] as [
+      { update: { value: { providerStatus: string }[] } },
+    ];
+    expect(call.update.value).toEqual([
+      ...CALL_STATUS_DEFAULTS.map((s) =>
+        s.providerStatus === 'MISSED' ? { ...s, customName: 'Missed call' } : s,
+      ),
+      ...retired,
+    ]);
   });
 
   it('reads a row that is not a list at all as the untouched defaults', async () => {
@@ -1642,25 +1691,6 @@ describe('SettingsService — Call Tracking → Call Status', () => {
     await expect(service.getCallStatuses()).resolves.toEqual(
       CALL_STATUS_DEFAULTS,
     );
-  });
-
-  it('keeps the three provider statuses the call aggregation reads', async () => {
-    const { service, findUnique } = makeService();
-    findUnique.mockResolvedValue({
-      value: [
-        { providerStatus: 'ANSWERED', customName: 'Connected' },
-        { providerStatus: 'NO_ANSWER', customName: 'Unreachable' },
-        { providerStatus: 'BUSY', customName: 'Engaged' },
-      ],
-    });
-
-    const statuses = await service.getCallStatuses();
-
-    // Renaming the label must never rename the key the Call model stores: the dashboard
-    // aggregates on CallOutcome, and these three are the values it knows.
-    for (const outcome of Object.values(CallOutcome)) {
-      expect(statuses.map((s) => s.providerStatus)).toContain(outcome);
-    }
   });
 });
 

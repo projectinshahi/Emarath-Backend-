@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { CallOutcome, Prisma } from '../generated/prisma/client';
+import { Prisma } from '../generated/prisma/client';
 import { CurrentUserService } from '../auth/current-user';
 import { PrismaService } from '../prisma/prisma.service';
 import { callScopeWhere } from './call-scope';
 import { resolvePeriod } from './call-period';
+import { THREECX_CALL_TYPES, callTypeOf } from './call-type';
 import { CallSummaryQueryDto } from './dto/call-summary-query.dto';
 
 export type CountRow = { label: string; count: number };
@@ -18,23 +19,6 @@ export type CallAnalytics = {
   /** The donut's centre figure: every call in the window. */
   total: number;
 };
-
-/**
- * The Workpex "Call By Status" list. Our `CallOutcome` enum carries the three
- * dispositions 3CX actually reports through our ingestion contract; the other
- * three are PBX SIP dispositions the connector does not yet surface, so they are
- * listed at zero rather than dropped — the reference shows them at zero too.
- * Making them real needs an enum migration AND the live 3CX transport
- * (CALL-02.1), so inventing values here would fabricate call outcomes.
- */
-const STATUS_ROWS: { label: string; outcome: CallOutcome | null }[] = [
-  { label: 'ANSWERED', outcome: CallOutcome.ANSWERED },
-  { label: 'BUSY', outcome: CallOutcome.BUSY },
-  { label: 'NO ANSWER', outcome: CallOutcome.NO_ANSWER },
-  { label: 'CONGESTION', outcome: null },
-  { label: 'CHAN UN AVAIL', outcome: null },
-  { label: 'CANCEL', outcome: null },
-];
 
 /**
  * The three analytics panels under the leaderboard: Call By Status, Call Summary
@@ -64,7 +48,7 @@ export class CallAnalyticsService {
 
     const [outcomes, leadGroups, stages] = await Promise.all([
       this.prisma.call.groupBy({
-        by: ['outcome'],
+        by: ['direction', 'outcome'],
         where,
         _count: { _all: true },
       }),
@@ -87,12 +71,13 @@ export class CallAnalyticsService {
       }),
     ]);
 
-    const countByOutcome = new Map(
-      outcomes.map((row) => [row.outcome, row._count._all]),
-    );
-    const byStatus = STATUS_ROWS.map(({ label, outcome }) => ({
+    // "Call By Status" = 3CX's four call types (Q09.3); each call lands in
+    // exactly one, so the four always add up to the period's total.
+    const byStatus = THREECX_CALL_TYPES.map(({ key, label }) => ({
       label,
-      count: outcome ? (countByOutcome.get(outcome) ?? 0) : 0,
+      count: outcomes
+        .filter((row) => callTypeOf(row.direction, row.outcome) === key)
+        .reduce((sum, row) => sum + row._count._all, 0),
     }));
 
     const leads =

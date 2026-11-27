@@ -32,6 +32,10 @@ type Metrics = {
   /** Contacts already called before the window — total unique minus these = fresh. */
   seenBefore: number;
   followUpCompleted: number;
+  /** Stored numbers the window's calls reached; defaults to `unique` distinct numbers. */
+  phones?: string[];
+  /** Leads the window's calls reached (Fresh Calls); defaults to `unique`. */
+  contacted?: number;
 };
 
 const ZERO: Metrics = {
@@ -80,11 +84,19 @@ function makeService(
   const aggregate = jest.fn((args: { where: Where }) =>
     Promise.resolve({ _sum: { duration: pick(args.where).seconds } }),
   );
-  const groupBy = jest.fn((args: { where: Where }) => {
-    // The fresh-calls lookback has no `gte` — it asks which of the contacted
-    // leads were already known before the window opened.
+  const groupBy = jest.fn((args: { by: string[]; where: Where }) => {
+    const m = pick(args.where);
+    // Unique Calls groups by stored number (Q09.1).
+    if (args.by.includes('phone')) {
+      const phones =
+        m.phones ??
+        Array.from({ length: m.unique }, (_, i) => `9715000000${100 + i}`);
+      return Promise.resolve(phones.map((phone) => ({ phone })));
+    }
+    // Fresh Calls groups by lead. The lookback has no `gte` — it asks which of
+    // the contacted leads were already known before the window opened.
     const size = args.where.startedAt.gte
-      ? pick(args.where).unique
+      ? (m.contacted ?? m.unique)
       : current.seenBefore;
     return Promise.resolve(
       Array.from({ length: size }, (_, i) => ({ leadId: `l${i}` })),
@@ -190,6 +202,47 @@ describe('CallSummaryService.getSummary', () => {
     expect(s.totalCallMinutes.value).toBe(22.6); // 1356s ÷ 60
     expect(s.averageCallTime.value).toBe(2.51); // 22.6 min ÷ 9 answered
     expect(s.outboundCalls.value).toBe(12);
+  });
+
+  it('counts Unique Calls as distinct phone numbers, however they were written (Q09.1)', async () => {
+    const { service } = makeService({
+      total: 5,
+      phones: [
+        '+971 50-123 4567',
+        '00971501234567',
+        '971501234567',
+        '971559876543',
+      ],
+    });
+    expect((await service.getSummary(query())).uniqueCalls.value).toBe(2);
+  });
+
+  it('counts one number shared by two leads once, while Fresh Calls still counts leads', async () => {
+    // Two leads, one stored number: Unique is by number (Q09.1); Fresh stays per lead (D-FRESH open).
+    const { service } = makeService({
+      total: 2,
+      phones: ['971501234567'],
+      contacted: 2,
+    });
+    const s = await service.getSummary(query());
+    expect(s.uniqueCalls.value).toBe(1);
+    expect(s.freshCalls.value).toBe(2);
+  });
+
+  it('keeps a national 0… number apart from its international form (no dial-code data)', async () => {
+    const { service } = makeService({
+      total: 2,
+      phones: ['0501234567', '971501234567'],
+    });
+    expect((await service.getSummary(query())).uniqueCalls.value).toBe(2);
+  });
+
+  it('applies the same number rule to the previous period for the day-over-day change', async () => {
+    const { service } = makeService(
+      { total: 4, phones: ['971501234567', '+971501234568'] },
+      { total: 2, phones: ['00971501234567'] },
+    );
+    expect((await service.getSummary(query())).uniqueCalls.changePct).toBe(100);
   });
 
   it('computes Call Connect % as Answered ÷ Total × 100 — Option A, not unique-based', async () => {

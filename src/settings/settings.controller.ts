@@ -190,7 +190,7 @@ export class SettingsController {
     return this.service.saveCallTrackingGeneral(dto);
   }
 
-  /** GET /api/settings/call-tracking/call-statuses — all six, in the reference's order. */
+  /** GET /api/settings/call-tracking/call-statuses — the four 3CX call types, in order. */
   @RequirePermission('system-settings', 'view')
   @Get('call-tracking/call-statuses')
   getCallStatuses(): Promise<CallStatusRow[]> {

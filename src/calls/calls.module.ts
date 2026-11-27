@@ -6,6 +6,7 @@ import { CallSummaryService } from './call-summary.service';
 import { CallLeaderboardService } from './call-leaderboard.service';
 import { CallLogService } from './call-log.service';
 import { CallAnalyticsService } from './call-analytics.service';
+import { LeadCallsController } from './lead-calls.controller';
 
 /**
  * The Call Dashboard feature. CALL-01.1 landed the schema; CALL-02.1 adds the
@@ -19,7 +20,8 @@ import { CallAnalyticsService } from './call-analytics.service';
  * for the deferred transport and downstream reads.
  */
 @Module({
-  controllers: [CallsController],
+  // LeadCallsController serves the Lead Detail page's Call Log (GET /api/leads/:id/calls).
+  controllers: [CallsController, LeadCallsController],
   providers: [
     CallsService,
     CallLookupService,

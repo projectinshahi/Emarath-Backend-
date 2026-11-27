@@ -62,24 +62,24 @@ export class UpdateCallTrackingGeneralDto {
 // ---------------------------------------------------------------------------------------
 
 /**
- * The six statuses the reference's Call Status table lists, in its order.
+ * 3CX's four call types, in the order the client approved (answer Q09.3, 2026-11-26). They
+ * replace the six Workpex dial statuses (ANSWERED, BUSY, NO ANSWER, CONGESTION, CHAN UN AVAIL,
+ * CANCEL) that 3CX never reports (ADR-0070 revision).
  *
- * These are the **provider's** dial statuses, not Emarath's `CallOutcome`. The enum the
- * Call model stores has three values (`ANSWERED`, `NO_ANSWER`, `BUSY`) because those are
- * what the Call Dashboard aggregates on; the other three are states a PBX reports that
- * Emarath has never needed to store. This screen renames what the six are *called*, and
- * touches neither the enum nor a single call row (ADR-0070).
+ * Each is a direction and an outcome of the stored `Call` — no call row changes:
+ * - INBOUND = inbound + ANSWERED;   MISSED = inbound, not answered (NO_ANSWER or BUSY);
+ * - OUTBOUND = outbound + ANSWERED; NOT_ANSWERED = outbound, not answered (NO_ANSWER or BUSY).
  *
- * `key` is the immutable provider status. `defaultName` is the label the reference prints
- * in its first column, which is also what a custom name starts as.
+ * This screen renames what the four are *called*; custom names saved for the six retired
+ * statuses are not carried over (their meaning differs) and stay in the stored row unread.
+ *
+ * `key` is the immutable call type. `defaultName` is what a custom name starts as.
  */
 export const CALL_PROVIDER_STATUSES = [
-  { key: 'ANSWERED', defaultName: 'ANSWERED' },
-  { key: 'BUSY', defaultName: 'BUSY' },
-  { key: 'NO_ANSWER', defaultName: 'NO ANSWER' },
-  { key: 'CONGESTION', defaultName: 'CONGESTION' },
-  { key: 'CHANUNAVAIL', defaultName: 'CHAN UN AVAIL' },
-  { key: 'CANCEL', defaultName: 'CANCEL' },
+  { key: 'INBOUND', defaultName: 'INBOUND' },
+  { key: 'MISSED', defaultName: 'MISSED' },
+  { key: 'OUTBOUND', defaultName: 'OUTBOUND' },
+  { key: 'NOT_ANSWERED', defaultName: 'NOT ANSWERED' },
 ] as const;
 
 export type CallProviderStatusKey =

@@ -1,4 +1,8 @@
-import { CallOutcome, UserRole } from '../generated/prisma/client';
+import {
+  CallDirection,
+  CallOutcome,
+  UserRole,
+} from '../generated/prisma/client';
 import { CurrentUserService } from '../auth/current-user';
 import { PrismaService } from '../prisma/prisma.service';
 import { CallAnalyticsService } from './call-analytics.service';
@@ -15,14 +19,18 @@ type Lead = {
 };
 
 function makeService(
-  outcomes: { outcome: CallOutcome; _count: { _all: number } }[],
+  outcomes: {
+    direction: CallDirection;
+    outcome: CallOutcome;
+    _count: { _all: number };
+  }[],
   leadGroups: { leadId: string; _count: { _all: number } }[],
   leads: Lead[],
   role: UserRole = UserRole.SUPERADMIN,
   stages: { name: string; pipeline: string }[] = [],
 ) {
   const callGroupBy = jest.fn((args: { by: string[] }) =>
-    Promise.resolve(args.by[0] === 'outcome' ? outcomes : leadGroups),
+    Promise.resolve(args.by.includes('outcome') ? outcomes : leadGroups),
   );
   const leadFindMany = jest.fn().mockResolvedValue(leads);
   const stageFindMany = jest.fn().mockResolvedValue(stages);
@@ -44,29 +52,51 @@ function makeService(
 const query = { from: FROM, to: TO };
 
 describe('CallAnalyticsService.getAnalytics', () => {
-  it('lists all six Workpex dispositions, holding the three the PBX does not report at zero', async () => {
-    const { service } = makeService(
+  it('lists the four 3CX call types in order, from direction and answered (Q09.3)', async () => {
+    const { INBOUND, OUTBOUND } = CallDirection;
+    const { ANSWERED, NO_ANSWER, BUSY } = CallOutcome;
+    const { service, callGroupBy } = makeService(
       [
-        { outcome: CallOutcome.ANSWERED, _count: { _all: 43 } },
-        { outcome: CallOutcome.NO_ANSWER, _count: { _all: 65 } },
+        { direction: INBOUND, outcome: ANSWERED, _count: { _all: 20 } },
+        { direction: INBOUND, outcome: NO_ANSWER, _count: { _all: 7 } },
+        // A stored BUSY is not answered: inbound → MISSED, outbound → NOT ANSWERED.
+        { direction: INBOUND, outcome: BUSY, _count: { _all: 3 } },
+        { direction: OUTBOUND, outcome: ANSWERED, _count: { _all: 23 } },
+        { direction: OUTBOUND, outcome: NO_ANSWER, _count: { _all: 58 } },
+        { direction: OUTBOUND, outcome: BUSY, _count: { _all: 2 } },
       ],
       [],
       [],
     );
     const { byStatus } = await service.getAnalytics(query);
-    expect(byStatus.map((row) => row.label)).toEqual([
-      'ANSWERED',
-      'BUSY',
-      'NO ANSWER',
-      'CONGESTION',
-      'CHAN UN AVAIL',
-      'CANCEL',
+    expect(byStatus).toEqual([
+      { label: 'INBOUND', count: 20 },
+      { label: 'MISSED', count: 10 },
+      { label: 'OUTBOUND', count: 23 },
+      { label: 'NOT ANSWERED', count: 60 },
     ]);
-    expect(byStatus).toContainEqual({ label: 'ANSWERED', count: 43 });
-    expect(byStatus).toContainEqual({ label: 'NO ANSWER', count: 65 });
-    // Reported by no ingested call — zero, never invented.
-    expect(byStatus).toContainEqual({ label: 'CONGESTION', count: 0 });
-    expect(byStatus).toContainEqual({ label: 'BUSY', count: 0 });
+    // Every call lands in exactly one row: the four add up to every grouped call.
+    expect(byStatus.reduce((sum, row) => sum + row.count, 0)).toBe(113);
+    const statusCall = (callGroupBy.mock.calls as unknown[][])
+      .map((c) => c[0] as { by: string[] })
+      .find((a) => a.by.includes('outcome'))!;
+    expect(statusCall.by).toEqual(['direction', 'outcome']);
+  });
+
+  it('holds a call type at zero when the period has none of it', async () => {
+    const { service } = makeService(
+      [
+        {
+          direction: CallDirection.OUTBOUND,
+          outcome: CallOutcome.ANSWERED,
+          _count: { _all: 4 },
+        },
+      ],
+      [],
+      [],
+    );
+    const { byStatus } = await service.getAnalytics(query);
+    expect(byStatus.map((row) => row.count)).toEqual([0, 0, 4, 0]);
   });
 
   it('folds calls by the lead source and totals to the donut centre', async () => {

@@ -110,6 +110,7 @@ import {
 import {
   CALL_PROVIDER_MODES,
   CALL_PROVIDER_STATUSES,
+  CALL_PROVIDER_STATUS_KEYS,
   CALL_STATUS_DEFAULTS,
   CALL_TRACKING_GENERAL_DEFAULTS,
   CALL_TRACKING_GENERAL_KEY,
@@ -466,8 +467,8 @@ export class SettingsService {
   }
 
   /**
-   * The six provider statuses with their custom labels — always all six, always in the
-   * reference's order, whatever the stored row happens to hold.
+   * The four 3CX call types with their custom labels — always all four, always in the
+   * approved order, whatever the stored row happens to hold.
    */
   async getCallStatuses(): Promise<CallStatusRow[]> {
     const row = await this.prisma.appSetting.findUnique({
@@ -493,14 +494,23 @@ export class SettingsService {
       throw new NotFoundException(`Unknown call status "${providerStatus}".`);
     }
 
-    const current = await this.getCallStatuses();
-    const statuses = current.map((status) =>
+    const row = await this.prisma.appSetting.findUnique({
+      where: { key: CALL_TRACKING_STATUSES_KEY },
+      select: { value: true },
+    });
+    const statuses = toCallStatuses(row?.value).map((status) =>
       status.providerStatus === providerStatus
         ? { ...status, customName: dto.customName }
         : status,
     );
 
-    await this.saveSetting(CALL_TRACKING_STATUSES_KEY, statuses);
+    // Custom names stored for statuses no longer offered (the six Workpex statuses before
+    // 2026-11-26) are written back as they are: nothing reads them, and a rollback to the
+    // old vocabulary finds them again.
+    await this.saveSetting(CALL_TRACKING_STATUSES_KEY, [
+      ...statuses,
+      ...retiredCallStatusEntries(row?.value),
+    ]);
     return statuses;
   }
 
@@ -1312,7 +1322,21 @@ function toCallTrackingGeneral(value: unknown): CallTrackingGeneralSettings {
 }
 
 /**
- * The vocabulary drives the answer, not the row: the six statuses and their order come
+ * The stored entries for statuses the vocabulary no longer lists (the six retired Workpex
+ * statuses), returned untouched so a save never deletes them.
+ */
+function retiredCallStatusEntries(value: unknown): unknown[] {
+  if (!Array.isArray(value)) return [];
+  return (value as unknown[]).filter((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+      return false;
+    const key = (entry as Record<string, unknown>).providerStatus;
+    return typeof key === 'string' && !CALL_PROVIDER_STATUS_KEYS.includes(key);
+  });
+}
+
+/**
+ * The vocabulary drives the answer, not the row: the four call types and their order come
  * from the code, and the stored row only supplies custom names. A row missing a status,
  * carrying an unknown one, or holding an unusable name therefore cannot change what the
  * screen lists — it costs that one label, not the table.

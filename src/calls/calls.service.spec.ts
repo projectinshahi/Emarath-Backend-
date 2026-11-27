@@ -65,6 +65,25 @@ describe('CallsService.ingest', () => {
     });
   });
 
+  // 3CX Q11 (2026-11-26): recordings are for Admin and Sales Managers only, and the Call Log's
+  // download is a plain link to `audioUrl`. Ingestion may start storing recording links only
+  // once the secure playback route exists and this test is replaced by one for that route.
+  it('never stores a recording link, even when the event carries one', async () => {
+    const { service, callFindUnique, callCreate } = makeService();
+    callFindUnique.mockResolvedValue(null);
+    callCreate.mockResolvedValue({ id: CALL_ID });
+
+    await service.ingest({
+      ...makeEvent(),
+      audioUrl: 'https://pbx.example.test/recordings/1001.wav',
+    } as IngestCallEventDto);
+
+    const data = (callCreate.mock.calls as unknown[][])[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(data.data).not.toHaveProperty('audioUrl');
+  });
+
   it('is idempotent — a replayed event returns the existing record, no create (AC5)', async () => {
     const { service, callFindUnique, callCreate } = makeService();
     callFindUnique.mockResolvedValue({ id: CALL_ID });

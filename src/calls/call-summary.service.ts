@@ -11,6 +11,7 @@ import { leadScopeWhere } from '../leads/lead-scope';
 import { callScopeWhere } from './call-scope';
 import { callConnectPct } from './call-connect';
 import { resolvePeriod } from './call-period';
+import { phoneKey } from './phone-key';
 import { CallSummaryQueryDto } from './dto/call-summary-query.dto';
 
 /** One KPI: its value for the period and the day-over-day change (AC2). */
@@ -133,7 +134,7 @@ export class CallSummaryService {
       missed,
       abandoned,
       durationAgg,
-      uniqueContacts,
+      numbers,
       followUpCompleted,
     ] = await Promise.all([
       this.prisma.call.count({ where }),
@@ -159,9 +160,11 @@ export class CallSummaryService {
         },
       }),
       this.prisma.call.aggregate({ where, _sum: { duration: true } }),
-      // ponytail: loads one row per distinct contact — fine at day scale;
+      // Unique Calls = distinct phone numbers (Q09.1), folded by `phoneKey`
+      // below so formatting differences never count twice.
+      // ponytail: loads one row per distinct stored number — fine at day scale;
       // swap for a raw COUNT(DISTINCT) if a period ever spans huge volume.
-      this.prisma.call.groupBy({ by: ['leadId'], where }),
+      this.prisma.call.groupBy({ by: ['phone'], where }),
       // Follow-up Calls Completed = scheduled CALL follow-ups that were marked
       // complete inside the period. Counted from Activities, not from the call
       // log, because a follow-up is completed by the agent, not by the PBX.
@@ -183,7 +186,7 @@ export class CallSummaryService {
       fresh,
       followUpCompleted,
       total,
-      unique: uniqueContacts.length,
+      unique: new Set(numbers.map((row) => phoneKey(row.phone))).size,
       minutes: round(minutes, 2),
       // Average talk time per connected call (Workpex: 22.60 min ÷ 9 answered ≈ 2.50).
       average: answered > 0 ? round(minutes / answered, 2) : 0,

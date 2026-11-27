@@ -1,34 +1,22 @@
 import { registerAs } from '@nestjs/config';
 import { resolveEnvironment } from './configuration';
-import { assertStrongSecret } from './secret-strength';
 
 /**
- * File storage configuration (FND-05.2). Its own `storage` namespace, consumed via
+ * File storage configuration (FND-05.2, ADR-0106). Its own `storage` namespace, consumed via
  * `ConfigService.get<StorageConfig>('storage')` so application code never reads
  * `process.env` directly (CLAUDE §5).
  *
- * The provider is chosen by environment, mirroring the mail transport: development (and the
- * test suite) uses the local-filesystem adapter so uploads need no cloud account, bucket or
- * credentials; staging and production use the S3 adapter. Because the S3 adapter talks the
- * S3 protocol against a configurable endpoint, the same code serves Cloudflare R2, AWS S3
- * and MinIO — the provider is config, not code. When `s3` is selected the bucket and keys
- * are required and the app refuses to boot without them (fail-closed, like the JWT secret).
+ * The provider follows the environment and needs no variable: development (and the test suite)
+ * keeps the local-filesystem adapter, so uploads work with no account or credentials; staging
+ * and production have no file storage (`disabled`), so the server starts without one and every
+ * file action answers 503. Local storage is never used outside development: nothing serves its
+ * links, and a hosted disk such as Render's is wiped on every deploy and restart.
  */
-export type StorageProvider = 'local' | 's3';
+export type StorageProvider = 'local' | 'disabled';
 
 export interface StorageConfig {
   provider: StorageProvider;
-  /** Bucket name — required when provider is `s3`. */
-  bucket: string | null;
-  /** Region; `auto` for R2. AWS S3 needs a real region (e.g. `ap-southeast-1`). */
-  region: string;
-  /** Custom endpoint for R2/MinIO; null uses AWS S3's default endpoint. */
-  endpoint: string | null;
-  accessKeyId: string | null;
-  secretAccessKey: string | null;
-  /** Path-style addressing — required by MinIO, harmless elsewhere. */
-  forcePathStyle: boolean;
-  /** Lifetime of a presigned download URL, in seconds. */
+  /** Lifetime of a signed download URL, in seconds. */
   signedUrlTtlSec: number;
   /** Maximum accepted upload size, in bytes. */
   maxBytes: number;
@@ -56,6 +44,7 @@ const DEFAULT_ALLOWED_EXTENSIONS = [
 ];
 
 const DEFAULT_MAX_BYTES = 25 * 1024 * 1024;
+/** Signs development links only: the local adapter never runs outside development. */
 export const DEV_INSECURE_SIGNING_SECRET =
   'dev-insecure-storage-signing-secret';
 
@@ -75,33 +64,6 @@ function resolveMaxBytes(): number {
 }
 
 export default registerAs('storage', (): StorageConfig => {
-  const isDevelopment = resolveEnvironment() === 'development';
-
-  const rawProvider =
-    process.env.STORAGE_PROVIDER?.toLowerCase() ??
-    (isDevelopment ? 'local' : 's3');
-  if (rawProvider !== 'local' && rawProvider !== 's3') {
-    throw new Error(`Invalid STORAGE_PROVIDER "${rawProvider}".`);
-  }
-  const provider: StorageProvider = rawProvider;
-
-  const bucket = process.env.STORAGE_BUCKET ?? null;
-  const accessKeyId = process.env.STORAGE_ACCESS_KEY_ID ?? null;
-  const secretAccessKey = process.env.STORAGE_SECRET_ACCESS_KEY ?? null;
-
-  if (provider === 's3' && (!bucket || !accessKeyId || !secretAccessKey)) {
-    throw new Error(
-      'STORAGE_BUCKET, STORAGE_ACCESS_KEY_ID and STORAGE_SECRET_ACCESS_KEY must be set when STORAGE_PROVIDER is "s3".',
-    );
-  }
-
-  // Only the local adapter signs its own download links (S3 presigns with its keys). Outside
-  // development such a link must not be forgeable, so it needs a strong secret (ADR-0095).
-  const signingSecret = process.env.STORAGE_SIGNING_SECRET;
-  if (provider === 'local' && !isDevelopment) {
-    assertStrongSecret('STORAGE_SIGNING_SECRET', signingSecret);
-  }
-
   const allowedExtensions = (
     process.env.STORAGE_ALLOWED_EXTENSIONS?.split(',') ??
     DEFAULT_ALLOWED_EXTENSIONS
@@ -110,15 +72,7 @@ export default registerAs('storage', (): StorageConfig => {
     .filter((ext) => ext.length > 0);
 
   return {
-    provider,
-    bucket,
-    region: process.env.STORAGE_REGION ?? 'auto',
-    endpoint: process.env.STORAGE_ENDPOINT ?? null,
-    accessKeyId,
-    secretAccessKey,
-    forcePathStyle:
-      (process.env.STORAGE_FORCE_PATH_STYLE ?? 'false').toLowerCase() ===
-      'true',
+    provider: resolveEnvironment() === 'development' ? 'local' : 'disabled',
     signedUrlTtlSec: Number.parseInt(
       process.env.STORAGE_SIGNED_URL_TTL_SEC ?? '300',
       10,
@@ -128,6 +82,6 @@ export default registerAs('storage', (): StorageConfig => {
     localDir: process.env.STORAGE_LOCAL_DIR ?? '.storage',
     localBaseUrl:
       process.env.STORAGE_LOCAL_BASE_URL ?? 'http://localhost:5001/api',
-    localSigningSecret: signingSecret ?? DEV_INSECURE_SIGNING_SECRET,
+    localSigningSecret: DEV_INSECURE_SIGNING_SECRET,
   };
 });

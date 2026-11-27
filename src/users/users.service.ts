@@ -794,9 +794,10 @@ export class UsersService {
     return {
       ...rest,
       roleName: orgRole?.name ?? null,
-      avatarUrl: avatarKey
-        ? await this.storage.getSignedDownloadUrl(avatarKey, { inline: true })
-        : null,
+      avatarUrl:
+        avatarKey && this.storage.enabled
+          ? await this.storage.getSignedDownloadUrl(avatarKey, { inline: true })
+          : null,
       lastLoginAt: row.lastLoginAt?.toISOString() ?? null,
       lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),

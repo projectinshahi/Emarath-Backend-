@@ -18,12 +18,12 @@ import { assertUploadAllowed, buildObjectKey } from './storage-policy';
  * network — the LogMailerService analogue.
  *
  * `getSignedDownloadUrl` returns an HMAC-signed, expiring link to a dev file route
- * (`<baseUrl>/files/<key>?expires=…&sig=…`), matching the presigned-URL contract of the S3
- * adapter; the route that verifies the signature and streams the file is wired by the
- * download-serving layer, not this storage foundation.
+ * (`<baseUrl>/files/<key>?expires=…&sig=…`). No route serves that link yet, so it does not
+ * open, and the adapter never runs outside development (ADR-0106).
  */
 @Injectable()
 export class LocalStorageService extends StorageService {
+  readonly enabled = true;
   private readonly config: StorageConfig;
   private readonly root: string;
 

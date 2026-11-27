@@ -45,7 +45,7 @@ function makeService(entries: LeaderboardEntry[] = ROSTER) {
   const getSignedDownloadUrl = jest
     .fn()
     .mockResolvedValue('https://signed/avatar');
-  const storage = { getSignedDownloadUrl } as unknown as StorageService;
+  const storage = { enabled: true, getSignedDownloadUrl };
 
   const getLeaderboard = jest.fn().mockResolvedValue(entries);
   const callLeaderboard = {
@@ -53,8 +53,13 @@ function makeService(entries: LeaderboardEntry[] = ROSTER) {
   } as unknown as CallLeaderboardService;
 
   return {
-    service: new CallActivityService(prisma, storage, callLeaderboard),
+    service: new CallActivityService(
+      prisma,
+      storage as unknown as StorageService,
+      callLeaderboard,
+    ),
     findMany,
+    storage,
     getSignedDownloadUrl,
     getLeaderboard,
   };
@@ -119,6 +124,17 @@ describe('CallActivityService.getCallActivity', () => {
 
     expect(result).toEqual({ rows: [], total: 18 });
     expect(findMany).not.toHaveBeenCalled();
+    expect(getSignedDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it('shows no avatar and signs nothing while file storage is off (ADR-0106)', async () => {
+    const { service, storage, getSignedDownloadUrl } = makeService();
+    storage.enabled = false;
+
+    const result = await service.getCallActivity({ ...period });
+
+    expect(result.rows).toHaveLength(18);
+    expect(result.rows.every((row) => row.avatarUrl === null)).toBe(true);
     expect(getSignedDownloadUrl).not.toHaveBeenCalled();
   });
 

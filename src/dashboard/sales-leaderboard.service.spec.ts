@@ -90,6 +90,7 @@ function makeService(options: Options = {}) {
     resolve: jest.fn().mockResolvedValue({ id: userId, role, team }),
   } as unknown as CurrentUserService;
   const storage = {
+    enabled: true,
     getSignedDownloadUrl: jest.fn().mockResolvedValue('https://signed/avatar'),
   } as unknown as StorageService;
   const getCallLeaderboard = jest

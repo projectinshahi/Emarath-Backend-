@@ -10,6 +10,7 @@ import {
   Post,
   Query,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -28,6 +29,7 @@ import {
   BulkDeleteDocumentsDto,
 } from './dto/bulk-delete-documents.dto';
 import { RequirePermission } from '../permissions/require-permission.decorator';
+import { StorageEnabledGuard } from '../storage/disabled-storage.service';
 
 /**
  * Thin by design: validation is the DTO's job, storage and scoping the service's.
@@ -35,9 +37,13 @@ import { RequirePermission } from '../permissions/require-permission.decorator';
  * Open to the operational roles as well (ADR-0084): documents carry their own per-user
  * access (owner or granted, DOC-01.1), not sales scoping, so a post-sale user sees only
  * what they uploaded or were given.
+ *
+ * Every document is a stored file, so the whole module answers 503 while the server has no file
+ * storage (ADR-0106).
  */
 @Controller('documents')
 @Roles(...SALES_MODULE_ROLES, ...OPERATIONAL_ROLES)
+@UseGuards(StorageEnabledGuard)
 export class DocumentsController {
   constructor(private readonly documents: DocumentsService) {}
 

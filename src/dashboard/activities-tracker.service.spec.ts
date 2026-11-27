@@ -72,6 +72,7 @@ function makeService({
         : jest.fn().mockResolvedValue(general),
   } as unknown as SettingsService;
   const storage = {
+    enabled: true,
     getSignedDownloadUrl: jest.fn().mockResolvedValue('https://signed/ansar'),
   } as unknown as StorageService;
 

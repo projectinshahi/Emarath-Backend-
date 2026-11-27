@@ -48,7 +48,7 @@ export async function avatarUrlsByUser(
   const entries = await Promise.all(
     rows.map(async (row): Promise<[string, string | null]> => [
       row.id,
-      row.avatarKey
+      row.avatarKey && storage.enabled
         ? await storage.getSignedDownloadUrl(row.avatarKey, { inline: true })
         : null,
     ]),

@@ -36,7 +36,7 @@ export interface SignedDownloadOptions {
  *
  * An abstract class so it is a Nest injection token: Documents (DOC-02.1) and any future
  * attachment feature depend on this type, and the module binds the environment's adapter
- * (local in development, S3 in staging/production) without those consumers changing.
+ * (local in development, none in staging/production) without those consumers changing.
  * Deliberately narrow — persist, hand back an access-checked link, and remove — which is
  * everything the backlog's storage ACs need; broader surface (listing, copy, direct-upload
  * URLs) is added only when a task requires it.
@@ -46,6 +46,12 @@ export interface SignedDownloadOptions {
  * client never controls the storage path.
  */
 export abstract class StorageService {
+  /**
+   * False when this server has no file storage (ADR-0106): every call below then answers 503.
+   * A response that only carries a link alongside other data (an avatar) checks it first.
+   */
+  abstract readonly enabled: boolean;
+
   /** Persist bytes; enforces the upload policy (type/size) and returns the object metadata. */
   abstract put(input: PutObjectInput): Promise<StoredObject>;
 

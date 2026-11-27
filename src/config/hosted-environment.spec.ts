@@ -50,8 +50,6 @@ const KEYS = [
   'STORAGE_PROVIDER',
   'STORAGE_SIGNING_SECRET',
   'STORAGE_BUCKET',
-  'STORAGE_ACCESS_KEY_ID',
-  'STORAGE_SECRET_ACCESS_KEY',
   'STORAGE_MAX_BYTES',
 ];
 
@@ -456,62 +454,25 @@ describe('storage config', () => {
   });
 
   it.each(['staging', 'production'])(
-    'refuses local storage in %s without a strong STORAGE_SIGNING_SECRET',
+    'starts %s with file storage off and no storage variable (ADR-0106)',
     (nodeEnv) => {
-      for (const secret of [undefined, DEV_INSECURE_SIGNING_SECRET, 'short']) {
-        setEnv(
-          secret === undefined
-            ? { NODE_ENV: nodeEnv, STORAGE_PROVIDER: 'local' }
-            : {
-                NODE_ENV: nodeEnv,
-                STORAGE_PROVIDER: 'local',
-                STORAGE_SIGNING_SECRET: secret,
-              },
-        );
-        expect(() => storageConfig()).toThrow(/STORAGE_SIGNING_SECRET/);
-      }
-      const secret = strong();
-      setEnv({
-        NODE_ENV: nodeEnv,
-        STORAGE_PROVIDER: 'local',
-        STORAGE_SIGNING_SECRET: secret,
-      });
-      expect(storageConfig().localSigningSecret).toBe(secret);
+      setEnv({ NODE_ENV: nodeEnv });
+      expect(storageConfig().provider).toBe('disabled');
     },
   );
 
-  it('does not ask S3 for a signing secret it never uses', () => {
-    setEnv({
-      NODE_ENV: 'production',
-      STORAGE_PROVIDER: 's3',
-      STORAGE_BUCKET: 'bucket',
-      STORAGE_ACCESS_KEY_ID: 'test-key-id-not-real',
-      STORAGE_SECRET_ACCESS_KEY: 'test-secret-not-real',
-    });
-    expect(storageConfig().provider).toBe('s3');
-  });
-
-  it('refuses a published STORAGE_SIGNING_SECRET only where it signs links (S1)', () => {
-    const secret = strong();
-    whilePublished(secret, () => {
+  it('ignores the removed S3 and local settings outside development', () => {
+    for (const provider of ['s3', 'local']) {
       setEnv({
         NODE_ENV: 'production',
-        STORAGE_PROVIDER: 'local',
-        STORAGE_SIGNING_SECRET: secret,
-      });
-      expect(() => storageConfig()).toThrow(
-        /^STORAGE_SIGNING_SECRET was published in this repository and must be rotated\./,
-      );
-      setEnv({
-        NODE_ENV: 'production',
-        STORAGE_PROVIDER: 's3',
+        STORAGE_PROVIDER: provider,
         STORAGE_BUCKET: 'bucket',
-        STORAGE_ACCESS_KEY_ID: 'test-key-id-not-real',
-        STORAGE_SECRET_ACCESS_KEY: 'test-secret-not-real',
-        STORAGE_SIGNING_SECRET: secret,
+        STORAGE_SIGNING_SECRET: 'short',
       });
-      expect(storageConfig().provider).toBe('s3');
-    });
+      const config = storageConfig();
+      expect(config.provider).toBe('disabled');
+      expect(config.localSigningSecret).toBe(DEV_INSECURE_SIGNING_SECRET);
+    }
   });
 
   it('keeps the 25 MB default when STORAGE_MAX_BYTES is absent', () => {

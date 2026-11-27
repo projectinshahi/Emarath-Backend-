@@ -6,7 +6,6 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { CurrentUserService } from '../auth/current-user';
 import { RefreshTokenService } from '../auth/refresh-token.service';
-import { StorageService } from '../storage/storage.service';
 import { UserRole } from '../generated/prisma/client';
 import { UsersService } from './users.service';
 import { ListUsersQueryDto } from './dto/user.dto';
@@ -161,10 +160,11 @@ function makeService(actorId = ACTOR) {
       .mockResolvedValue({ id: actorId, role: UserRole.SUPERADMIN }),
   } as unknown as CurrentUserService;
   const storage = {
+    enabled: true,
     put: storagePut,
     getSignedDownloadUrl: signedUrl,
     delete: storageDelete,
-  } as unknown as StorageService;
+  };
 
   const service = new UsersService(prisma, refreshTokens, currentUser, storage);
   return {
@@ -182,6 +182,7 @@ function makeService(actorId = ACTOR) {
     permissionDeleteMany,
     permissionCreateMany,
     revokeAllForUser,
+    storage,
     storagePut,
     storageDelete,
     signedUrl,
@@ -233,6 +234,18 @@ describe('UsersService.list', () => {
     expect(args.where).toMatchObject({ deletedAt: null });
     expect(args.skip).toBe(10);
     expect(args.take).toBe(10);
+  });
+
+  it('lists an avatar as absent while file storage is off (ADR-0106)', async () => {
+    const { service, findMany, count, storage, signedUrl } = makeService();
+    storage.enabled = false;
+    findMany.mockResolvedValue([userRow({ avatarKey: 'avatars/a.png' })]);
+    count.mockResolvedValue(1);
+
+    const result = await service.list(query());
+
+    expect(result.rows[0].avatarUrl).toBeNull();
+    expect(signedUrl).not.toHaveBeenCalled();
   });
 
   it('never selects the password hash', async () => {

@@ -81,6 +81,7 @@ function makeService(role: UserRole = UserRole.SUPERADMIN) {
     resolve: jest.fn().mockResolvedValue({ id: CALLER, role }),
   } as unknown as CurrentUserService;
   const storage = {
+    enabled: true,
     getSignedDownloadUrl: jest.fn().mockResolvedValue('https://signed/ansar'),
   } as unknown as StorageService;
 

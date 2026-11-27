@@ -9,11 +9,13 @@ import {
   Post,
   Query,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { UserRole } from '../generated/prisma/client';
 import { Roles } from '../auth/roles.decorator';
+import { StorageEnabledGuard } from '../storage/disabled-storage.service';
 import { AVATAR_MAX_BYTES, RoleOption, UsersService } from './users.service';
 import {
   CreateUserDto,
@@ -86,10 +88,12 @@ export class UsersController {
 
   /**
    * POST /api/users/:id/avatar — store the profile picture (PNG/JPG ≤ 5MB). A larger file is
-   * a 413 while it streams in, before it is buffered (ADR-0095).
+   * a 413 while it streams in, before it is buffered (ADR-0095). A 503 without file storage
+   * (ADR-0106).
    */
   @RequirePermission('user-management', 'edit')
   @Post(':id/avatar')
+  @UseGuards(StorageEnabledGuard)
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: AVATAR_MAX_BYTES } }),
   )

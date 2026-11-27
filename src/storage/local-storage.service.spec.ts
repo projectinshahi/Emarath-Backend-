@@ -13,12 +13,6 @@ const SIGNING_SECRET = 'test-signing-secret';
 function makeConfig(localDir: string): StorageConfig {
   return {
     provider: 'local',
-    bucket: null,
-    region: 'auto',
-    endpoint: null,
-    accessKeyId: null,
-    secretAccessKey: null,
-    forcePathStyle: false,
     signedUrlTtlSec: 300,
     maxBytes: 1024,
     allowedExtensions: ['png', 'pdf'],

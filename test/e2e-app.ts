@@ -11,6 +11,7 @@ import { rejectForeignOrigins } from '../src/auth/origin-check.middleware';
 import type { AppConfig } from '../src/config/configuration';
 import { UserRole } from '../src/generated/prisma/client';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { StorageService } from '../src/storage/storage.service';
 import {
   PERMISSION_GUARD_MODE,
   PermissionGuardMode,
@@ -71,6 +72,8 @@ export async function createE2EApp(
   // An in-memory stand-in for PrismaService, for a spec whose routes read and write rows. It must
   // answer `$queryRaw`, which the account lookup is stubbed over.
   prisma?: object,
+  // The file storage in place of the environment's (local here), e.g. none (ADR-0106).
+  storage?: StorageService,
 ): Promise<{
   app: INestApplication<App>;
   api: E2EAgent;
@@ -81,6 +84,7 @@ export async function createE2EApp(
     builder.overrideProvider(PERMISSION_GUARD_MODE).useValue(permissionMode);
   }
   if (prisma) builder.overrideProvider(PrismaService).useValue(prisma);
+  if (storage) builder.overrideProvider(StorageService).useValue(storage);
   const moduleRef = await builder.compile();
   const account = stubLiveAccounts(moduleRef);
 

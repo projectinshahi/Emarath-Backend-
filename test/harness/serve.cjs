@@ -40,7 +40,6 @@ Object.assign(env, {
   WEB_APP_URL: cors,
   LOGIN_RATE_LIMIT: '100000',
   MAIL_PROVIDER: 'log',
-  STORAGE_PROVIDER: 'local',
   STORAGE_LOCAL_DIR: path.join(cwd, `storage-${args.port}`),
   STORAGE_LOCAL_BASE_URL: `http://localhost:${args.port}`,
   BUSINESS_TIME_ZONE: 'Asia/Dubai',

@@ -63,6 +63,7 @@ describe('DocumentsService', () => {
     $transaction: jest.Mock;
   };
   let storage: {
+    enabled: boolean;
     put: jest.Mock;
     getSignedDownloadUrl: jest.Mock;
     delete: jest.Mock;
@@ -119,6 +120,7 @@ describe('DocumentsService', () => {
       }),
       getSignedDownloadUrl: jest.fn().mockResolvedValue('https://signed/link'),
       delete: jest.fn().mockResolvedValue(undefined),
+      enabled: true,
     };
     currentUser = {
       resolve: jest
